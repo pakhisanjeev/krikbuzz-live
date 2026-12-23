@@ -32,6 +32,14 @@ krikbuzz:
     match-id: demo
   cors:
     origins: ${CORS_ORIGIN:}
+  ai:
+    api-key: ${GEMINI_API_KEY:}
+    model: ${GEMINI_MODEL:gemini-2.0-flash}
+    enabled: ${GEMINI_ENABLED:true}
+    max-calls-per-minute: ${GEMINI_MAX_CALLS_PER_MINUTE:20}
+    commentary-timeout-ms: ${GEMINI_COMMENTARY_TIMEOUT_MS:4000}
+    moderation-timeout-ms: ${GEMINI_MODERATION_TIMEOUT_MS:3000}
+    ask-timeout-ms: ${GEMINI_ASK_TIMEOUT_MS:6000}
   frontend-dist: ${FRONTEND_DIST:}
   pg-ssl: ${PG_SSL:}
 

@@ -497,9 +497,12 @@ class ContractsIntegrationTest {
                         buffer.append(data);
                         if (last) {
                             try {
-                                messages.add(objectMapper.readValue(buffer.toString(), MAP_TYPE));
-                                if (onMessage != null) {
-                                    onMessage.run();
+                                Map<String, Object> parsed = objectMapper.readValue(buffer.toString(), MAP_TYPE);
+                                if ("ball".equals(parsed.get("type"))) {
+                                    messages.add(parsed);
+                                    if (onMessage != null) {
+                                        onMessage.run();
+                                    }
                                 }
                             } catch (Exception ex) {
                                 throw new RuntimeException(ex);

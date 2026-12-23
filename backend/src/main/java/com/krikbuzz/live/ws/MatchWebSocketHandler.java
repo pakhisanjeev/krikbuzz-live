@@ -3,6 +3,8 @@ package com.krikbuzz.live.ws;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.krikbuzz.live.model.BallRecord;
+import com.krikbuzz.live.model.ChatMessageRecord;
+import com.krikbuzz.live.model.LeaderboardEntry;
 import com.krikbuzz.live.service.MatchService;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -256,6 +258,61 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
         return sentCount;
     }
 
+    public int broadcastLeaderboard(String matchId, List<LeaderboardEntry> leaderboard) {
+        Map<String, Object> msg = new LinkedHashMap<>();
+        msg.put("type", "leaderboard");
+        msg.put("matchId", matchId);
+        msg.put("leaderboard", leaderboard);
+        return broadcastEvent(matchId, msg);
+    }
+
+    public int broadcastChat(String matchId, ChatMessageRecord chatMessage) {
+        Map<String, Object> msg = new LinkedHashMap<>();
+        msg.put("type", "chat");
+        msg.put("matchId", matchId);
+        msg.put("message", chatMessage);
+        return broadcastEvent(matchId, msg);
+    }
+
+    public int broadcastCommentary(String matchId, int seq, String commentary) {
+        Map<String, Object> msg = new LinkedHashMap<>();
+        msg.put("type", "commentary");
+        msg.put("matchId", matchId);
+        msg.put("seq", seq);
+        msg.put("commentary", commentary);
+        return broadcastEvent(matchId, msg);
+    }
+
+    public int broadcastInningsSummary(String matchId, int cycleId, int innings, List<String> highlights) {
+        Map<String, Object> msg = new LinkedHashMap<>();
+        msg.put("type", "innings_summary");
+        msg.put("matchId", matchId);
+        msg.put("cycleId", cycleId);
+        msg.put("innings", innings);
+        msg.put("highlights", highlights);
+        return broadcastEvent(matchId, msg);
+    }
+
+    private int broadcastEvent(String matchId, Map<String, Object> payload) {
+        Set<ClientEntry> room = rooms.get(matchId);
+        if (room == null || room.isEmpty()) {
+            return 0;
+        }
+        TextMessage message = serializeMap(payload);
+        int sentCount = 0;
+        for (ClientEntry entry : room) {
+            synchronized (entry.stateLock) {
+                if (entry.closed) {
+                    continue;
+                }
+                if (sendMessageSafely(entry, message)) {
+                    sentCount++;
+                }
+            }
+        }
+        return sentCount;
+    }
+
     public int getClientCount(String matchId) {
         Set<ClientEntry> room = rooms.get(matchId);
         return room == null ? 0 : room.size();
@@ -278,10 +335,14 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
     }
 
     private TextMessage serializeBall(BallRecord ball) {
+        return serializeMap(formatBallWsMessage(ball));
+    }
+
+    private TextMessage serializeMap(Map<String, Object> payload) {
         try {
-            return new TextMessage(objectMapper.writeValueAsString(formatBallWsMessage(ball)));
+            return new TextMessage(objectMapper.writeValueAsString(payload));
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialize WebSocket ball message.", ex);
+            throw new IllegalStateException("Failed to serialize WebSocket message.", ex);
         }
     }
 

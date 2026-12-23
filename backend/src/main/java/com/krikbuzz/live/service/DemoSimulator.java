@@ -68,7 +68,7 @@ public class DemoSimulator implements SmartLifecycle {
         }
         String matchId = properties.getSimulator().getMatchId();
         try {
-            matchService.deliverNextBall(matchId, null, (ball, match) -> wsHub.broadcastBall(ball));
+            matchService.deliverNextBall(matchId, null, true, (ball, match) -> wsHub.broadcastBall(ball));
         } catch (Exception ex) {
             log.error("[simulator:{}] Tick failed: {}", matchId, ex.getMessage());
         } finally {

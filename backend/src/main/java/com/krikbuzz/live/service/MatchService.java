@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -40,16 +41,22 @@ public class MatchService {
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final PredictionService predictionService;
+    private final ApplicationEventPublisher eventPublisher;
     private final ConcurrentHashMap<String, ReentrantLock> matchLocks = new ConcurrentHashMap<>();
 
     public MatchService(
             JdbcTemplate jdbcTemplate,
             PlatformTransactionManager transactionManager,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            PredictionService predictionService,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.objectMapper = objectMapper;
+        this.predictionService = predictionService;
+        this.eventPublisher = eventPublisher;
     }
 
     public List<Map<String, Object>> listMatches() {
@@ -128,16 +135,35 @@ public class MatchService {
      * Atomically generates, persists, commits, and then broadcasts the next delivery for a match.
      * Holds the per-match ReentrantLock across commit + broadcast so seq order is preserved end-to-end.
      */
-    @SuppressWarnings("unchecked")
     public Map<String, Object> deliverNextBall(
             String matchId,
             DeliveryOutcome outcome,
             BiConsumer<BallRecord, Map<String, Object>> onCommitted
     ) {
+        return deliverNextBall(matchId, outcome, false, onCommitted);
+    }
+
+    /**
+     * Atomically generates, persists, scores completed-over predictions, commits, and then broadcasts
+     * the next delivery for a match. Holds the per-match ReentrantLock across commit + broadcast
+     * so seq order is preserved end-to-end.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> deliverNextBall(
+            String matchId,
+            DeliveryOutcome outcome,
+            boolean fromAutoSimulator,
+            BiConsumer<BallRecord, Map<String, Object>> onCommitted
+    ) {
         ReentrantLock lock = matchLocks.computeIfAbsent(matchId, k -> new ReentrantLock());
         lock.lock();
         try {
-            record CommittedDelivery(BallRecord ball, Map<String, Object> matchSummary) {}
+            record CommittedDelivery(
+                    BallRecord ball,
+                    Map<String, Object> matchSummary,
+                    int scoredCount,
+                    boolean inningsEnded
+            ) {}
 
             CommittedDelivery committed = transactionTemplate.execute(txStatus -> {
                 List<MatchRow> locked = jdbcTemplate.query(
@@ -224,17 +250,49 @@ public class MatchService {
                         matchId
                 );
 
-                return new CommittedDelivery(persistedBall, CricketEngine.buildMatchSummary(updatedMatch));
+                // Determine if an over finished (6th legal ball) or an innings just concluded mid-over
+                String nextPhase = String.valueOf(nextState.getOrDefault("phase", "LIVE"));
+                boolean inningsEnded = "INNINGS_BREAK".equals(nextPhase) || "COMPLETED".equals(nextPhase);
+                Map<String, Object> scoreMap = (Map<String, Object>) scoreboard.getOrDefault("score", Map.of());
+                int legalBallsAfter = asInt(scoreMap.get("legalBalls"));
+                boolean overCompleted = (persistedBall.isLegal() && legalBallsAfter > 0 && legalBallsAfter % 6 == 0)
+                        || inningsEnded;
+
+                int scoredCount = 0;
+                if (overCompleted) {
+                    scoredCount = predictionService.scoreCompletedOver(
+                            matchId,
+                            persistedBall.cycleId(),
+                            persistedBall.innings(),
+                            persistedBall.overNumber()
+                    );
+                }
+
+                return new CommittedDelivery(
+                        persistedBall,
+                        CricketEngine.buildMatchSummary(updatedMatch),
+                        scoredCount,
+                        inningsEnded
+                );
             });
 
             if (committed == null) {
                 throw new IllegalStateException("Ball delivery transaction returned null.");
             }
 
-            // Transaction is now COMMITTED — safe to fan out over WebSocket.
+            // Transaction is now COMMITTED — broadcast raw ball frame FIRST (strictly non-blocking).
             if (onCommitted != null) {
                 onCommitted.accept(committed.ball(), committed.matchSummary());
             }
+
+            // Post-commit events: leaderboard broadcast + async AI commentary + async innings summary
+            eventPublisher.publishEvent(new BallCommittedEvent(
+                    committed.ball(),
+                    committed.matchSummary(),
+                    fromAutoSimulator,
+                    committed.scoredCount() > 0,
+                    committed.inningsEnded()
+            ));
 
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("ball", committed.ball());

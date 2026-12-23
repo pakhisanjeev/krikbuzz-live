@@ -19,6 +19,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Map<String, String>> handleApiException(ApiException ex) {
+        if (ex.getStatus() == HttpStatus.UNPROCESSABLE_ENTITY) {
+            return ResponseEntity.status(ex.getStatus())
+                    .body(Map.of("error", ex.getMessage(), "reason", "moderation"));
+        }
         return ResponseEntity.status(ex.getStatus()).body(Map.of("error", ex.getMessage()));
     }
 

@@ -12,6 +12,7 @@ public class AppProperties {
     private Admin admin = new Admin();
     private Simulator simulator = new Simulator();
     private Cors cors = new Cors();
+    private Ai ai = new Ai();
     private String frontendDist = "";
     private String pgSsl = "";
 
@@ -45,6 +46,14 @@ public class AppProperties {
 
     public void setCors(Cors cors) {
         this.cors = cors;
+    }
+
+    public Ai getAi() {
+        return ai;
+    }
+
+    public void setAi(Ai ai) {
+        this.ai = ai;
     }
 
     public String getFrontendDist() {
@@ -178,6 +187,72 @@ public class AppProperties {
                     .map(String::trim)
                     .filter(s -> !s.isEmpty())
                     .toList();
+        }
+    }
+
+    public static class Ai {
+        private String apiKey = "";
+        private String model = "gemini-2.0-flash";
+        private boolean enabled = true;
+        private int maxCallsPerMinute = 20;
+        private long commentaryTimeoutMs = 4000L;
+        private long moderationTimeoutMs = 3000L;
+        private long askTimeoutMs = 6000L;
+
+        public String getApiKey() {
+            return apiKey == null ? "" : apiKey.trim();
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public String getModel() {
+            return (model == null || model.isBlank()) ? "gemini-2.0-flash" : model.trim();
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getMaxCallsPerMinute() {
+            return Math.max(1, maxCallsPerMinute);
+        }
+
+        public void setMaxCallsPerMinute(int maxCallsPerMinute) {
+            this.maxCallsPerMinute = maxCallsPerMinute;
+        }
+
+        public long getCommentaryTimeoutMs() {
+            return Math.max(500L, commentaryTimeoutMs);
+        }
+
+        public void setCommentaryTimeoutMs(long commentaryTimeoutMs) {
+            this.commentaryTimeoutMs = commentaryTimeoutMs;
+        }
+
+        public long getModerationTimeoutMs() {
+            return Math.max(500L, moderationTimeoutMs);
+        }
+
+        public void setModerationTimeoutMs(long moderationTimeoutMs) {
+            this.moderationTimeoutMs = moderationTimeoutMs;
+        }
+
+        public long getAskTimeoutMs() {
+            return Math.max(1000L, askTimeoutMs);
+        }
+
+        public void setAskTimeoutMs(long askTimeoutMs) {
+            this.askTimeoutMs = askTimeoutMs;
         }
     }
 }
