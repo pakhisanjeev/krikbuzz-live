@@ -4,5 +4,8 @@ node_modules/
 .env.*.local
 dist/
 frontend/dist/
+backend/target/
+*.class
 *.log
 coverage/
+.DS_Store

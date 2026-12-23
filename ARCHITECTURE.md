@@ -1,15 +1,15 @@
-# Krikbuzz Live — Architecture (Phase 1)
+# Krikbuzz Live — Architecture (Spring Boot 3)
 
 ## Single-Origin Topology
 ```text
                   ┌──────────────────────────────────────────┐
-  Browser/Mobile  │          Single Node.js Process          │
-  ───────────────►│  http.Server (Express + ws on one port)  │
+  Browser/Mobile  │     Single Spring Boot 3 Process (21)    │
+  ───────────────►│  Embedded Tomcat (REST + /ws + SPA)      │
                   │  • /*          -> frontend/dist (SPA)    │
                   │  • /api/*      -> REST controllers       │
-                  │  • /ws         -> Native ws Hub          │
+                  │  • /ws         -> Native TextWS Handler  │
                   └───────────────────┬──────────────────────┘
-                                      │ pg Pool (SSL for Neon)
+                                      │ HikariCP (SSL for Neon)
                                       ▼
                              ┌─────────────────┐
                              │   PostgreSQL    │
@@ -19,38 +19,32 @@
                              └─────────────────┘
 ```
 
-## Module Layout
-- `backend/src/config.js` — Environment configuration and Neon SSL detection.
-- `backend/src/db/`
-  - `pool.js` — Shared `pg.Pool`.
-  - `migrate.js` — Idempotent DDL for `users`, `matches`, and `balls` (`idx_balls_match_seq`).
-  - `seed.js` — Seeds admin user from `ADMIN_EMAIL`/`ADMIN_PASSWORD` and default matches (`"demo"`, `"ind-aus-t20"`).
-- `backend/src/cricket/`
-  - `teams.js` — Realistic T20 11-player rosters and bowling attacks.
-  - `engine.js` — Pure, deterministic T20 scoring engine (legal balls vs extras, overs formatting, run rate, strike rotation, maiden overs, FOW, innings transition, cycle rollover).
-- `backend/src/services/`
-  - `authService.js` — Signup (`role: "fan"`), login, bcrypt verification, JWT signing, `requireAuth` and `requireRole` middlewares.
-  - `matchService.js` — Per-match mutex + PostgreSQL `SELECT ... FOR UPDATE` atomic delivery transactions guaranteeing monotonic `seq` and commit-before-broadcast ordering.
-  - `simulator.js` — Background loop delivering 1 ball every 2.5s for `"demo"`.
-- `backend/src/ws/hub.js` — Native `ws` hub with per-socket `BUFFERING -> LIVE` reconnect replay state machine and single pre-serialized fan-out.
-- `backend/src/routes/` — Express routers for `/api/health`, `/api/auth`, `/api/matches`.
-- `backend/src/app.js` / `server.js` — Express app factory and HTTP/WS bootstrap with graceful shutdown.
-- `frontend/` — Minimal placeholder with `frontend/build.js` outputting `frontend/dist/index.html`.
-- `tests/` — Unit tests (`tests/unit/`) and end-to-end contract/replay tests (`tests/integration/`).
+## Backend Package Layout (`backend/src/main/java/com/krikbuzz/live`)
+- `config/`
+  - `DotEnvEnvironmentPostProcessor` — Automatically loads root `.env` in local dev without overriding OS env vars.
+  - `DataSourceConfig` — Parses Neon `DATABASE_URL` (`postgresql://...`) into a `HikariDataSource` (`jdbc:postgresql://...`), mapping `channel_binding` to `channelBinding` and enforcing SSL for remote hosts.
+  - `SecurityConfig` — Stateless Spring Security with BCrypt, JWT Bearer filter, and JSON 401/403 handlers (`POST /api/matches/*/simulate` requires `ROLE_ADMIN`).
+  - `WebConfig` — Optional CORS and single-origin `frontend/dist` static resource + SPA fallback resolver.
+  - `WebSocketConfig` — Registers raw `MatchWebSocketHandler` at `/ws`.
+- `cricket/`
+  - `Teams` — T20 rosters and bowling attacks (`MUM`, `CHE`, `IND`, `AUS`).
+  - `CricketEngine` — Pure, unit-testable T20 scoring engine operating on JSONB-compatible maps.
+- `service/`
+  - `JwtService` / `JwtAuthenticationFilter` — Standard RFC 7519 HS256 JWT signing & verification.
+  - `AuthService` — Public signup (always `role: "fan"`, `409` on duplicates) and login.
+  - `MatchService` — Per-match `ReentrantLock` + PostgreSQL `SELECT ... FOR UPDATE` inside `TransactionTemplate`, committing strictly before WebSocket fan-out.
+  - `DatabaseSeeder` — Idempotent startup seeding of admin user and default matches (`"demo"`, `"ind-aus-t20"`).
+  - `DemoSimulator` — `SmartLifecycle` background scheduler delivering 1 ball every `SIMULATOR_INTERVAL_MS` for `"demo"`.
+- `ws/`
+  - `MatchWebSocketHandler` — Native WebSocket hub with `ConcurrentWebSocketSessionDecorator`, per-socket `BUFFERING -> LIVE` replay state machine, and single pre-serialized JSON fan-out.
+- `controller/` — `HealthController`, `AuthController`, `MatchController`, `SpaFallbackController`, `GlobalExceptionHandler`.
+
+## Database Schema (`db/migration/V1__init.sql`)
+Compatible with the existing Neon PostgreSQL tables (`users`, `matches`, `balls`) and composite index `idx_balls_match_seq ON balls (match_id, seq ASC)`. Flyway runs with `baseline-on-migrate: true` and `baseline-version: 0` so both existing and fresh databases migrate cleanly.
 
 ## Reconnect Replay State Machine (`BUFFERING -> LIVE`)
-1. On `/ws?matchId=<id>&since=<seq>` connect, the socket is immediately registered in its match room with:
-   - `state = "BUFFERING"`
-   - `pendingQueue = []`
-   - `lastSentSeq = since`
-2. While awaiting `SELECT * FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq ASC`, any newly committed live balls are serialized once and pushed to `entry.pendingQueue`.
-3. Replayed DB rows are sent in strict `seq ASC` order, updating `entry.lastSentSeq` on every send.
-4. `entry.pendingQueue` is drained in a loop, discarding any entry with `seq <= entry.lastSentSeq` and updating `entry.lastSentSeq` on every send.
-5. Socket transitions synchronously to `state = "LIVE"`.
-6. In `LIVE` state, `broadcastBall` serializes the ball JSON once and fans it out to all `LIVE` sockets in the match room where `seq > entry.lastSentSeq`.
-
-## Monotonic `seq` Across Infinite Cycles
-- `matches.cycle_id` tracks the active simulated match cycle (starts at `1`).
-- `matches.last_seq` tracks the highest persisted ball sequence number for that match.
-- Every delivery acquires a per-match in-process mutex and a PostgreSQL `FOR UPDATE` row lock on `matches`.
-- When a 2-innings match reaches `phase = "COMPLETED"`, the next delivery increments `cycle_id`, resets innings/overs/scoreboard cleanly, and writes `seq = last_seq + 1`. `seq` never resets.
+1. On `/ws?matchId=<id>&since=<seq>` connect, wrap the session in `ConcurrentWebSocketSessionDecorator` and immediately register in the match room with `state = BUFFERING`, `pendingQueue = []`, and `lastSentSeq = since`.
+2. Execute DB lookup/replay asynchronously on a virtual thread so WS handshakes never block. Any live ball committed mid-replay is appended to `pendingQueue`.
+3. Send replayed balls in strict `seq ASC` order, updating `lastSentSeq`.
+4. Under the per-client `stateLock`, drain `pendingQueue` sorted by `seq ASC` (sending only `seq > lastSentSeq`) and transition to `LIVE` once empty.
+5. In `LIVE` state, `broadcastBall` serializes the ball JSON once and fans it out to all `LIVE` sessions where `seq > lastSentSeq`.

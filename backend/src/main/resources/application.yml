@@ -1,0 +1,42 @@
+server:
+  port: ${PORT:3000}
+  compression:
+    enabled: true
+
+spring:
+  application:
+    name: krikbuzz-live
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 0
+    locations: classpath:db/migration
+  jackson:
+    default-property-inclusion: always
+    serialization:
+      write-dates-as-timestamps: false
+  web:
+    resources:
+      add-mappings: true
+
+krikbuzz:
+  jwt:
+    secret: ${JWT_SECRET:}
+    expires-in: ${JWT_EXPIRES_IN:7d}
+  admin:
+    email: ${ADMIN_EMAIL:admin@krikbuzz.live}
+    password: ${ADMIN_PASSWORD:}
+  simulator:
+    enabled: ${SIMULATOR_ENABLED:true}
+    interval-ms: ${SIMULATOR_INTERVAL_MS:2500}
+    match-id: demo
+  cors:
+    origins: ${CORS_ORIGIN:}
+  frontend-dist: ${FRONTEND_DIST:}
+  pg-ssl: ${PG_SSL:}
+
+logging:
+  level:
+    root: INFO
+    com.krikbuzz.live: INFO
+    org.flywaydb: INFO
