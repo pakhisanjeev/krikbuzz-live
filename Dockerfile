@@ -9,6 +9,7 @@ RUN npm run build
 # Stage 2: Build Spring Boot 3 JAR (embedding built frontend in static resources)
 FROM maven:3.9-eclipse-temurin-21 AS backend-build
 WORKDIR /app/backend
+COPY backend/maven-settings.xml /root/.m2/settings.xml
 COPY backend/pom.xml ./pom.xml
 RUN mvn -B -q dependency:go-offline
 COPY backend/src ./src
