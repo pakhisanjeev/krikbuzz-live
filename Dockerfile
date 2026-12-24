@@ -1,8 +1,10 @@
-# Stage 1: Build frontend assets into frontend/dist
+# Stage 1: Build React + Vite + Tailwind frontend into frontend/dist
 FROM node:22-alpine AS frontend-build
 WORKDIR /app/frontend
+COPY frontend/package*.json ./
+RUN npm ci
 COPY frontend/ ./
-RUN node build.js
+RUN npm run build
 
 # Stage 2: Build Spring Boot 3 JAR (embedding built frontend in static resources)
 FROM maven:3.9-eclipse-temurin-21 AS backend-build

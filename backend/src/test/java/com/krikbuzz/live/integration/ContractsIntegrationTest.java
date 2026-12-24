@@ -125,6 +125,18 @@ class ContractsIntegrationTest {
         HttpResponse<String> htmlRes = get("/");
         assertEquals(200, htmlRes.statusCode());
         assertTrue(htmlRes.body().toLowerCase().contains("krikbuzz live"));
+        assertTrue(htmlRes.body().contains("id=\"root\""), "Expected built React app root mount");
+
+        HttpResponse<String> manifestRes = get("/manifest.webmanifest");
+        assertEquals(200, manifestRes.statusCode());
+        assertTrue(manifestRes.headers().firstValue("Content-Type").orElse("").contains("manifest+json"));
+        assertTrue(manifestRes.body().contains("Krikbuzz Live"));
+
+        HttpResponse<String> swRes = get("/sw.js");
+        assertEquals(200, swRes.statusCode());
+        assertFalse(swRes.body().trim().startsWith("<!doctype") || swRes.body().trim().startsWith("<!DOCTYPE"),
+                "sw.js must not be trapped by SPA fallback");
+        assertTrue(swRes.body().contains("self.addEventListener"));
 
         HttpResponse<String> healthRes = get("/api/health");
         assertEquals(200, healthRes.statusCode());

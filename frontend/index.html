@@ -1,50 +1,17 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Krikbuzz Live — Phase 1</title>
-    <style>
-      body {
-        margin: 0;
-        min-height: 100vh;
-        display: grid;
-        place-items: center;
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        background: #0b1220;
-        color: #e2e8f0;
-        padding: 1.5rem;
-      }
-      main {
-        max-width: 480px;
-        width: 100%;
-        background: #111c32;
-        border: 1px solid #1e293b;
-        border-radius: 16px;
-        padding: 1.5rem;
-      }
-      h1 {
-        margin: 0 0 0.5rem;
-        font-size: 1.4rem;
-      }
-      p {
-        margin: 0.5rem 0;
-        color: #94a3b8;
-        line-height: 1.5;
-      }
-      code {
-        background: #0f172a;
-        padding: 0.15rem 0.35rem;
-        border-radius: 6px;
-        color: #38bdf8;
-      }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#070d17" />
+    <meta name="description" content="Krikbuzz Live — real-time mobile-first cricket match centre with AI commentary, over predictions, fan chat, and grounded Ask AI." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <title>Krikbuzz Live — Real-Time Cricket Centre</title>
   </head>
-  <body>
-    <main>
-      <h1>Krikbuzz Live</h1>
-      <p>Phase 1 backend is online. The full React mobile-first UI will be built in the next phase and served from <code>frontend/dist</code>.</p>
-      <p>Health check: <code>GET /api/health</code> &middot; Live feed: <code>GET /api/matches</code> &middot; WebSocket: <code>/ws?matchId=demo&amp;since=0</code></p>
-    </main>
+  <body class="bg-[#070d17] text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-100">
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

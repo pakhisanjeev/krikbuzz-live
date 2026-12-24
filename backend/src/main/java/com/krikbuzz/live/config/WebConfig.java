@@ -4,10 +4,15 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import org.springframework.boot.web.server.MimeMappings;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
+import org.springframework.boot.web.servlet.server.ConfigurableServletWebServerFactory;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -20,6 +25,18 @@ public class WebConfig implements WebMvcConfigurer {
 
     public WebConfig(AppProperties properties) {
         this.properties = properties;
+    }
+
+    @Bean
+    public WebServerFactoryCustomizer<ConfigurableServletWebServerFactory> mimeMappingsCustomizer() {
+        return factory -> {
+            MimeMappings mappings = new MimeMappings(MimeMappings.DEFAULT);
+            mappings.add("webmanifest", "application/manifest+json");
+            mappings.add("js", "text/javascript");
+            mappings.add("mjs", "text/javascript");
+            mappings.add("svg", "image/svg+xml");
+            factory.setMimeMappings(mappings);
+        };
     }
 
     @Override
@@ -40,6 +57,11 @@ public class WebConfig implements WebMvcConfigurer {
         String[] locations = distDir != null
                 ? new String[]{distDir.toUri().toString(), "classpath:/static/"}
                 : new String[]{"classpath:/static/"};
+
+        // Never cache service worker or manifest aggressively so PWA updates take effect immediately
+        registry.addResourceHandler("/sw.js", "/manifest.webmanifest")
+                .addResourceLocations(locations)
+                .setCacheControl(CacheControl.noCache());
 
         registry.addResourceHandler("/**")
                 .addResourceLocations(locations)
