@@ -2,13 +2,36 @@ import { useState } from 'react';
 import { ChevronDown, ChevronUp, Sparkles, Target, Trophy } from 'lucide-react';
 import { getBallPillClasses } from '../lib/matchUtils.js';
 
-export function ScoreboardCard({ match, scoreboard, summaries = [] }) {
+export function ScoreboardCard({ match, scoreboard, summaries = [], loading = false }) {
   const [summaryExpanded, setSummaryExpanded] = useState(true);
 
   if (!scoreboard) {
     return (
-      <section className="rounded-2xl border border-slate-800/90 bg-[#0d1626] p-4 shadow-lg">
-        <div className="h-24 animate-pulse rounded-xl bg-slate-800/50" />
+      <section
+        aria-label={loading ? 'Loading live scoreboard' : 'Scoreboard'}
+        className="min-h-[280px] overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-[#0f1c31] via-[#0d1626] to-[#0a1322] shadow-xl shadow-black/30 sm:min-h-[256px]"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-950/40 px-3.5 py-2.5 sm:px-4">
+          <div className="flex items-center gap-2">
+            <div className="h-4 w-12 animate-pulse rounded-md bg-slate-800" />
+            <div className="h-4 w-14 animate-pulse rounded-md bg-slate-800" />
+          </div>
+          <div className="h-3 w-28 animate-pulse rounded bg-slate-800/80" />
+        </div>
+        <div className="space-y-3 p-3.5 sm:p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-2">
+              <div className="h-3.5 w-28 animate-pulse rounded bg-slate-800" />
+              <div className="h-9 w-36 animate-pulse rounded-lg bg-slate-800/90" />
+            </div>
+            <div className="h-12 w-16 animate-pulse rounded-xl bg-slate-800/80" />
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="h-[72px] animate-pulse rounded-xl bg-slate-800/60" />
+            <div className="h-[72px] animate-pulse rounded-xl bg-slate-800/60" />
+          </div>
+          <div className="h-[42px] animate-pulse rounded-xl bg-slate-800/50" />
+        </div>
       </section>
     );
   }
@@ -28,7 +51,7 @@ export function ScoreboardCard({ match, scoreboard, summaries = [] }) {
     : null;
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-[#0f1c31] via-[#0d1626] to-[#0a1322] shadow-xl shadow-black/30">
+    <section className="min-h-[280px] overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-[#0f1c31] via-[#0d1626] to-[#0a1322] shadow-xl shadow-black/30 sm:min-h-[256px]">
       {/* Top Broadcast Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/40 px-3.5 py-2 sm:px-4">
         <div className="flex items-center gap-2 text-[11px] font-semibold">
@@ -179,7 +202,7 @@ export function ScoreboardCard({ match, scoreboard, summaries = [] }) {
         </div>
 
         {/* This Over pill bar */}
-        <div className="mt-3 flex items-center gap-2 overflow-x-auto no-scrollbar rounded-xl border border-slate-800/70 bg-slate-950/50 px-2.5 py-2">
+        <div className="mt-3 flex min-h-[42px] items-center gap-2 overflow-x-auto no-scrollbar rounded-xl border border-slate-800/70 bg-slate-950/50 px-2.5 py-2">
           <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400">
             This Over
           </span>

@@ -192,12 +192,12 @@ public class AppProperties {
 
     public static class Ai {
         private String apiKey = "";
-        private String model = "gemini-2.0-flash";
+        private String model = "gemini-3.5-flash-lite";
         private boolean enabled = true;
         private int maxCallsPerMinute = 20;
         private long commentaryTimeoutMs = 4000L;
         private long moderationTimeoutMs = 3000L;
-        private long askTimeoutMs = 6000L;
+        private long askTimeoutMs = 5000L;
 
         public String getApiKey() {
             return apiKey == null ? "" : apiKey.trim();
@@ -208,7 +208,7 @@ public class AppProperties {
         }
 
         public String getModel() {
-            return (model == null || model.isBlank()) ? "gemini-2.0-flash" : model.trim();
+            return (model == null || model.isBlank()) ? "gemini-3.5-flash-lite" : model.trim();
         }
 
         public void setModel(String model) {

@@ -18,32 +18,71 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
  * Gemini REST API implementation of AiClient using Java 21 HttpClient.
- * Enforces a per-minute sliding-window quota cap, short HTTP timeouts, never logs API keys,
- * and falls back gracefully to deterministic grounded text whenever Gemini is unavailable.
+ * Hardened for Render 512 MB Free Tier:
+ * - Default model: gemini-3.5-flash-lite (overridable via GEMINI_MODEL)
+ * - No unsupported frequencyPenalty / presencePenalty fields
+ * - Strict 3s connect timeout & max 5s request timeout
+ * - Per-minute sliding-window quota cap
+ * - Lightweight circuit breaker: 3 consecutive failures -> open for 30s -> auto-closes
+ * - Logs concise non-2xx body snippet without ever logging API keys
  */
 @Component
 public class GeminiAiClient implements AiClient {
 
-    private static final Logger log = LoggerFactory.getLogger(GeminiAiClient.class);
+    public static final int CIRCUIT_FAILURE_THRESHOLD = 3;
+    public static final long CIRCUIT_OPEN_DURATION_MS = 30_000L;
     private static final long WINDOW_MS = 60_000L;
+    private static final long MAX_REQUEST_TIMEOUT_MS = 5_000L;
+    private static final int MAX_ERROR_SNIPPET_LEN = 200;
+    private static final String DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
+
+    private static final Logger log = LoggerFactory.getLogger(GeminiAiClient.class);
 
     private final AppProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final String baseUrl;
+    private final LongSupplier clockMs;
     private final Deque<Long> callTimestamps = new ArrayDeque<>();
+    private final AtomicInteger consecutiveFailures = new AtomicInteger(0);
+    private final AtomicLong circuitOpenUntilEpochMs = new AtomicLong(0L);
 
+    @Autowired
     public GeminiAiClient(AppProperties properties, ObjectMapper objectMapper) {
+        this(properties, objectMapper, DEFAULT_BASE_URL, System::currentTimeMillis);
+    }
+
+    GeminiAiClient(
+            AppProperties properties,
+            ObjectMapper objectMapper,
+            String baseUrl,
+            LongSupplier clockMs
+    ) {
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.baseUrl = baseUrl;
+        this.clockMs = clockMs != null ? clockMs : System::currentTimeMillis;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3))
                 .build();
+    }
+
+    public boolean isCircuitOpen() {
+        return clockMs.getAsLong() < circuitOpenUntilEpochMs.get();
+    }
+
+    public int getConsecutiveFailures() {
+        return consecutiveFailures.get();
     }
 
     @Override
@@ -62,6 +101,7 @@ public class GeminiAiClient implements AiClient {
                 return cleanSingleLine(result);
             }
         } catch (Exception ex) {
+            recordFailure();
             log.warn("[ai] Commentary generation fell back: {}", ex.getClass().getSimpleName());
         }
         return fallback;
@@ -91,6 +131,7 @@ public class GeminiAiClient implements AiClient {
                 }
             }
         } catch (Exception ex) {
+            recordFailure();
             log.warn("[ai] Innings summary generation fell back: {}", ex.getClass().getSimpleName());
         }
         return fallback;
@@ -113,6 +154,7 @@ public class GeminiAiClient implements AiClient {
                 return ModerationResult.block("moderation");
             }
         } catch (Exception ex) {
+            recordFailure();
             log.warn("[ai] Moderation check failed open: {}", ex.getClass().getSimpleName());
         }
         return ModerationResult.allow();
@@ -140,6 +182,7 @@ public class GeminiAiClient implements AiClient {
                 return result.trim();
             }
         } catch (Exception ex) {
+            recordFailure();
             log.warn("[ai] Ask-the-match fell back: {}", ex.getClass().getSimpleName());
         }
         return fallback;
@@ -171,11 +214,28 @@ public class GeminiAiClient implements AiClient {
         if (!ai.isEnabled() || ai.getApiKey().isEmpty()) {
             return false;
         }
+        if (isCircuitOpen()) {
+            return false;
+        }
         return tryAcquireQuotaSlot(ai.getMaxCallsPerMinute());
     }
 
+    private void recordSuccess() {
+        consecutiveFailures.set(0);
+        circuitOpenUntilEpochMs.set(0L);
+    }
+
+    private void recordFailure() {
+        int count = consecutiveFailures.incrementAndGet();
+        if (count >= CIRCUIT_FAILURE_THRESHOLD) {
+            circuitOpenUntilEpochMs.set(clockMs.getAsLong() + CIRCUIT_OPEN_DURATION_MS);
+            log.warn("[ai] Gemini circuit breaker OPEN for {}s after {} consecutive failures",
+                    CIRCUIT_OPEN_DURATION_MS / 1000L, count);
+        }
+    }
+
     private synchronized boolean tryAcquireQuotaSlot(int maxPerMinute) {
-        long now = System.currentTimeMillis();
+        long now = clockMs.getAsLong();
         long cutoff = now - WINDOW_MS;
         while (!callTimestamps.isEmpty() && callTimestamps.peekFirst() <= cutoff) {
             callTimestamps.pollFirst();
@@ -190,10 +250,11 @@ public class GeminiAiClient implements AiClient {
     private String callGemini(String systemInstruction, String userContent, long timeoutMs, int maxOutputTokens)
             throws Exception {
         AppProperties.Ai ai = properties.getAi();
-        String encodedModel = URLEncoder.encode(ai.getModel(), StandardCharsets.UTF_8);
-        String encodedKey = URLEncoder.encode(ai.getApiKey(), StandardCharsets.UTF_8);
-        URI uri = URI.create("https://generativelanguage.googleapis.com/v1beta/models/"
-                + encodedModel + ":generateContent?key=" + encodedKey);
+        String apiKey = ai.getApiKey();
+        String model = ai.getModel();
+        String encodedModel = URLEncoder.encode(model, StandardCharsets.UTF_8);
+        String encodedKey = URLEncoder.encode(apiKey, StandardCharsets.UTF_8);
+        URI uri = URI.create(baseUrl + encodedModel + ":generateContent?key=" + encodedKey);
 
         Map<String, Object> sysMap = new LinkedHashMap<>();
         sysMap.put("parts", List.of(Map.of("text", systemInstruction)));
@@ -202,6 +263,7 @@ public class GeminiAiClient implements AiClient {
         contentMap.put("role", "user");
         contentMap.put("parts", List.of(Map.of("text", userContent)));
 
+        // Deliberately omit frequencyPenalty and presencePenalty (unsupported on gemini-3.5-flash-lite)
         Map<String, Object> genConfig = new LinkedHashMap<>();
         genConfig.put("temperature", 0.2);
         genConfig.put("maxOutputTokens", maxOutputTokens);
@@ -211,18 +273,23 @@ public class GeminiAiClient implements AiClient {
         payload.put("contents", List.of(contentMap));
         payload.put("generationConfig", genConfig);
 
+        long boundedTimeoutMs = Math.max(500L, Math.min(MAX_REQUEST_TIMEOUT_MS, timeoutMs));
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(uri)
-                .timeout(Duration.ofMillis(timeoutMs))
+                .timeout(Duration.ofMillis(boundedTimeoutMs))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
                 .build();
 
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            log.warn("[ai] Gemini HTTP status {}", response.statusCode());
+            recordFailure();
+            log.warn("[ai] Gemini HTTP status {} model={} body={}",
+                    response.statusCode(), model, sanitizeErrorSnippet(response.body(), apiKey));
             return null;
         }
+
+        recordSuccess();
 
         JsonNode root = objectMapper.readTree(response.body());
         JsonNode parts = root.path("candidates").path(0).path("content").path("parts");
@@ -237,6 +304,20 @@ public class GeminiAiClient implements AiClient {
             }
         }
         return String.join(" ", texts).trim();
+    }
+
+    private static String sanitizeErrorSnippet(String body, String apiKey) {
+        if (body == null || body.isBlank()) {
+            return "";
+        }
+        String sanitized = body.replaceAll("[\\r\\n]+", " ").trim();
+        if (apiKey != null && !apiKey.isEmpty()) {
+            sanitized = sanitized.replace(apiKey, "[REDACTED]");
+        }
+        if (sanitized.length() > MAX_ERROR_SNIPPET_LEN) {
+            return sanitized.substring(0, MAX_ERROR_SNIPPET_LEN) + "...";
+        }
+        return sanitized;
     }
 
     private static String cleanSingleLine(String text) {

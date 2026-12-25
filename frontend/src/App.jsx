@@ -61,6 +61,7 @@ export default function App() {
   const [myPredictions, setMyPredictions] = useState([]);
   const [lastSeq, setLastSeq] = useState(initialSnap?.lastSeq || 0);
   const [snapshotSavedAt, setSnapshotSavedAt] = useState(initialSnap?.savedAt || null);
+  const [loadingMatch, setLoadingMatch] = useState(() => !initialSnap?.scoreboard);
 
   const isAdmin = auth?.user?.role === 'admin';
   const tabs = useMemo(
@@ -135,8 +136,12 @@ export default function App() {
     setSnapshotSavedAt(cached?.savedAt || null);
     setChatMessages([]);
     setMyPredictions([]);
+    setLoadingMatch(!cached?.scoreboard);
 
-    if (!isOnline) return undefined;
+    if (!isOnline) {
+      setLoadingMatch(false);
+      return undefined;
+    }
 
     let cancelled = false;
     const hydrate = async () => {
@@ -173,6 +178,10 @@ export default function App() {
         }
       } catch {
         // Stay on cached offline snapshot when backend is unreachable
+      } finally {
+        if (!cancelled) {
+          setLoadingMatch(false);
+        }
       }
     };
 
@@ -295,7 +304,7 @@ export default function App() {
   const renderPanelContent = (tabId) => {
     switch (tabId) {
       case 'commentary':
-        return <CommentaryTab balls={balls} />;
+        return <CommentaryTab balls={balls} loading={loadingMatch} />;
       case 'predict':
         return (
           <PredictTab
@@ -383,6 +392,7 @@ export default function App() {
                 match={matchDetail}
                 scoreboard={scoreboard}
                 summaries={summaries}
+                loading={loadingMatch}
               />
             </div>
 
@@ -400,7 +410,7 @@ export default function App() {
                   {balls.length} recent deliveries
                 </span>
               </div>
-              <CommentaryTab balls={balls} />
+              <CommentaryTab balls={balls} loading={loadingMatch} />
             </div>
           </div>
 

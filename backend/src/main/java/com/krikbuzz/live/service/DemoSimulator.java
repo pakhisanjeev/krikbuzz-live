@@ -6,18 +6,24 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 
 /**
- * Always-live background simulator for the "demo" match.
- * Delivers one ball every SIMULATOR_INTERVAL_MS (default 2500ms) and loops indefinitely across cycles.
- * Can be disabled cleanly in automated tests via krikbuzz.simulator.enabled=false.
+ * Activity-aware background simulator for the "demo" match.
+ * Delivers one ball every SIMULATOR_INTERVAL_MS (default 2500ms) ONLY when:
+ *   - at least one WebSocket session is connected to the demo match, OR
+ *   - a client hit /api/matches/** within the last 3 minutes (180_000ms).
+ * Health check pings (/api/health) do NOT keep the simulator active.
  */
 @Component
 public class DemoSimulator implements SmartLifecycle {
+
+    public static final long IDLE_TIMEOUT_MS = 180_000L;
 
     private static final Logger log = LoggerFactory.getLogger(DemoSimulator.class);
 
@@ -26,6 +32,8 @@ public class DemoSimulator implements SmartLifecycle {
     private final AppProperties properties;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean inFlight = new AtomicBoolean(false);
+    private final AtomicLong lastMatchActivityEpochMs = new AtomicLong(0L);
+    private volatile LongSupplier clockMs = System::currentTimeMillis;
 
     private ScheduledExecutorService executor;
 
@@ -37,6 +45,30 @@ public class DemoSimulator implements SmartLifecycle {
         this.matchService = matchService;
         this.wsHub = wsHub;
         this.properties = properties;
+    }
+
+    public void recordMatchActivity() {
+        lastMatchActivityEpochMs.set(clockMs.getAsLong());
+    }
+
+    public void setClockMs(LongSupplier clockMs) {
+        this.clockMs = clockMs != null ? clockMs : System::currentTimeMillis;
+    }
+
+    public long getLastMatchActivityEpochMs() {
+        return lastMatchActivityEpochMs.get();
+    }
+
+    public boolean shouldTick() {
+        String matchId = properties.getSimulator().getMatchId();
+        if (wsHub.getClientCount(matchId) > 0) {
+            return true;
+        }
+        long lastActivity = lastMatchActivityEpochMs.get();
+        if (lastActivity <= 0L) {
+            return false;
+        }
+        return (clockMs.getAsLong() - lastActivity) <= IDLE_TIMEOUT_MS;
     }
 
     @Override
@@ -59,11 +91,12 @@ public class DemoSimulator implements SmartLifecycle {
         });
 
         executor.scheduleAtFixedRate(this::tick, 250L, intervalMs, TimeUnit.MILLISECONDS);
-        log.info("[simulator:{}] Started with interval {}ms", matchId, intervalMs);
+        log.info("[simulator:{}] Started (activity-aware, interval={}ms, idleTimeout={}ms)",
+                matchId, intervalMs, IDLE_TIMEOUT_MS);
     }
 
     public void tick() {
-        if (!running.get() || !inFlight.compareAndSet(false, true)) {
+        if (!running.get() || !shouldTick() || !inFlight.compareAndSet(false, true)) {
             return;
         }
         String matchId = properties.getSimulator().getMatchId();

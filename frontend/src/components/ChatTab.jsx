@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, MessageSquare, Send, ShieldBan } from 'lucide-react';
+import { AlertTriangle, Clock, MessageSquare, Send, ShieldBan } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { formatTimeShort } from '../lib/matchUtils.js';
 
@@ -7,14 +7,18 @@ export function ChatTab({ matchId, messages, auth, onMessageSent, onOpenAuth }) 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [alert, setAlert] = useState(null);
+  const [pendingMessages, setPendingMessages] = useState([]);
   const bottomRef = useRef(null);
+
+  const displayedMessages = [...messages, ...pendingMessages];
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length]);
+  }, [displayedMessages.length]);
 
   useEffect(() => {
     setAlert(null);
+    setPendingMessages([]);
   }, [matchId]);
 
   const handleSubmit = async (e) => {
@@ -26,13 +30,29 @@ export function ChatTab({ matchId, messages, auth, onMessageSent, onOpenAuth }) 
     const clean = text.trim();
     if (!clean) return;
 
+    const tempId = `opt-${Date.now()}`;
+    const optimisticMsg = {
+      id: tempId,
+      userId: auth.user.id,
+      userName: auth.user.name,
+      text: clean,
+      createdAt: new Date().toISOString(),
+      optimistic: true,
+    };
+
     setSending(true);
     setAlert(null);
+    setText('');
+    setPendingMessages((prev) => [...prev, optimisticMsg]);
+
     try {
       const saved = await api.postChat(matchId, auth.token, clean);
+      setPendingMessages((prev) => prev.filter((m) => m.id !== tempId));
       onMessageSent(saved);
-      setText('');
     } catch (err) {
+      // Revert optimistic bubble and restore text for easy retry on failure
+      setPendingMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setText(clean);
       if (err.status === 429) {
         setAlert({
           type: 'ratelimit',
@@ -70,15 +90,20 @@ export function ChatTab({ matchId, messages, auth, onMessageSent, onOpenAuth }) 
 
       {/* Message stream */}
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
-        {messages.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-center text-xs text-slate-500">
+        {displayedMessages.length === 0 ? (
+          <div className="flex h-full items-center justify-center px-6 text-center text-xs text-slate-500">
             <div>
-              <p className="font-semibold text-slate-400">No chat messages yet</p>
-              <p className="mt-1">Cheer for your team or share your over prediction!</p>
+              <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-slate-800/80 ring-1 ring-slate-700">
+                <MessageSquare className="h-5 w-5 text-emerald-400/80" />
+              </div>
+              <p className="text-sm font-semibold text-slate-300">Start the conversation</p>
+              <p className="mt-1 text-slate-400">
+                Cheer for your team or share your over prediction with fans watching live!
+              </p>
             </div>
           </div>
         ) : (
-          messages.map((msg) => {
+          displayedMessages.map((msg) => {
             const isMine = auth?.user?.id === msg.userId;
             return (
               <div
@@ -86,17 +111,28 @@ export function ChatTab({ matchId, messages, auth, onMessageSent, onOpenAuth }) 
                 className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
               >
                 <div
-                  className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${
-                    isMine
-                      ? 'rounded-br-sm bg-emerald-500/20 text-emerald-50 ring-1 ring-emerald-500/35'
-                      : 'rounded-bl-sm bg-slate-900 text-slate-100 ring-1 ring-slate-800'
+                  className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm transition ${
+                    msg.optimistic
+                      ? 'rounded-br-sm border border-dashed border-emerald-500/45 bg-emerald-500/10 text-emerald-100/85'
+                      : isMine
+                        ? 'rounded-br-sm bg-emerald-500/20 text-emerald-50 ring-1 ring-emerald-500/35'
+                        : 'rounded-bl-sm bg-slate-900 text-slate-100 ring-1 ring-slate-800'
                   }`}
                 >
                   <div className="mb-0.5 flex items-center gap-2 text-[10px]">
                     <span className={`font-bold ${isMine ? 'text-emerald-300' : 'text-sky-300'}`}>
                       {msg.userName}
                     </span>
-                    <span className="text-slate-500">{formatTimeShort(msg.createdAt)}</span>
+                    <span className="inline-flex items-center gap-1 text-slate-500">
+                      {msg.optimistic ? (
+                        <>
+                          <Clock className="h-2.5 w-2.5 animate-pulse text-emerald-400" />
+                          Sending…
+                        </>
+                      ) : (
+                        formatTimeShort(msg.createdAt)
+                      )}
+                    </span>
                   </div>
                   <p className="break-words leading-snug">{msg.text}</p>
                 </div>
@@ -137,15 +173,15 @@ export function ChatTab({ matchId, messages, auth, onMessageSent, onOpenAuth }) 
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={auth?.token ? 'Say something to the crowd…' : 'Sign in to join fan chat…'}
-          className="flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500"
+          className="h-10 flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-3 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500"
         />
         <button
           type="submit"
           disabled={sending || (auth?.token && !text.trim())}
-          className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-10 min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{auth?.token ? 'Send' : 'Sign in'}</span>
+          <span className="hidden sm:inline">{auth?.token ? (sending ? 'Sending…' : 'Send') : 'Sign in'}</span>
         </button>
       </form>
     </section>

@@ -27,6 +27,7 @@ export function PredictTab({
   const [bucket, setBucket] = useState('6-10');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [pendingPred, setPendingPred] = useState(null);
 
   // Reset default target when switching match
   useEffect(() => {
@@ -34,11 +35,13 @@ export function PredictTab({
     setInnings(next.innings);
     setDisplayOver(next.displayOver);
     setFeedback(null);
+    setPendingPred(null);
   }, [matchId]);
 
   const overZeroIndexed = Number(displayOver) - 1;
   const locked = isOverLocked(scoreboard, innings, overZeroIndexed, balls);
-  const existingForOver = myPredictions.find(
+  const displayedPredictions = pendingPred ? [pendingPred, ...myPredictions] : myPredictions;
+  const existingForOver = displayedPredictions.find(
     (p) =>
       Number(p.cycleId) === Number(scoreboard?.cycleId ?? 1) &&
       Number(p.innings) === Number(innings) &&
@@ -51,11 +54,24 @@ export function PredictTab({
       onOpenAuth();
       return;
     }
+    const payload = buildPredictionPayload({ innings, displayOver, bucket });
+    const optimistic = {
+      id: `opt-pred-${Date.now()}`,
+      cycleId: Number(scoreboard?.cycleId ?? 1),
+      innings: payload.innings,
+      overNumber: payload.over,
+      bucket: payload.bucket,
+      status: 'OPTIMISTIC',
+      points: 0,
+      actualRuns: null,
+    };
+
     setFeedback(null);
     setSubmitting(true);
+    setPendingPred(optimistic);
     try {
-      const payload = buildPredictionPayload({ innings, displayOver, bucket });
       const created = await api.createPrediction(matchId, auth.token, payload);
+      setPendingPred(null);
       onPredictionCreated(created);
       setFeedback({
         type: 'success',
@@ -67,6 +83,7 @@ export function PredictTab({
         setDisplayOver(next.displayOver + 1);
       }
     } catch (err) {
+      setPendingPred(null);
       if (err.status === 409) {
         setFeedback({
           type: 'locked',
@@ -222,7 +239,7 @@ export function PredictTab({
           <button
             type="submit"
             disabled={submitting || (auth?.token && (locked || Boolean(existingForOver)))}
-            className="w-full rounded-xl bg-emerald-500 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+            className="min-h-[42px] w-full rounded-xl bg-emerald-500 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
           >
             {!auth?.token
               ? 'Sign in to Submit Prediction'
@@ -304,23 +321,36 @@ export function PredictTab({
       {auth?.token && (
         <section className="rounded-2xl border border-slate-800/90 bg-[#0d1626] p-4 shadow-lg">
           <h2 className="text-sm font-bold text-white">My Predictions</h2>
-          {myPredictions.length === 0 ? (
-            <p className="mt-2 text-xs text-slate-400">You haven’t placed any predictions in this match yet.</p>
+          {displayedPredictions.length === 0 ? (
+            <div className="mt-3 rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-5 text-center">
+              <Sparkles className="mx-auto h-5 w-5 text-emerald-400/70" />
+              <p className="mt-1.5 text-xs font-semibold text-slate-300">No predictions placed yet</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Pick an upcoming over and bucket above to earn points on the live leaderboard.
+              </p>
+            </div>
           ) : (
             <ul className="mt-3 space-y-2">
-              {myPredictions.map((pred) => {
+              {displayedPredictions.map((pred) => {
+                const isOptimistic = pred.status === 'OPTIMISTIC';
                 const scored = pred.status === 'SCORED';
-                const badgeClass = !scored
-                  ? 'bg-slate-800 text-slate-300 border-slate-700'
-                  : pred.points === 10
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : pred.points === 3
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                      : 'bg-rose-500/15 text-rose-300 border-rose-500/40';
+                const badgeClass = isOptimistic
+                  ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40 border-dashed'
+                  : !scored
+                    ? 'bg-slate-800 text-slate-300 border-slate-700'
+                    : pred.points === 10
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : pred.points === 3
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        : 'bg-rose-500/15 text-rose-300 border-rose-500/40';
                 return (
                   <li
                     key={pred.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2 text-xs"
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                      isOptimistic
+                        ? 'border-dashed border-emerald-500/40 bg-emerald-950/20'
+                        : 'border-slate-800 bg-slate-950/50'
+                    }`}
                   >
                     <div>
                       <span className="font-semibold text-white">
@@ -337,7 +367,14 @@ export function PredictTab({
                     <span
                       className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tabular-nums ${badgeClass}`}
                     >
-                      {scored ? `+${pred.points} pts` : (
+                      {isOptimistic ? (
+                        <>
+                          <Clock className="h-3 w-3 animate-pulse" />
+                          Saving…
+                        </>
+                      ) : scored ? (
+                        `+${pred.points} pts`
+                      ) : (
                         <>
                           <Clock className="h-3 w-3" />
                           Pending

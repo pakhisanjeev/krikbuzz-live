@@ -1,15 +1,43 @@
-import { Sparkles } from 'lucide-react';
+import { Radio, Sparkles } from 'lucide-react';
 import { computeOverLabelFromBall, formatBallToken, getBallPillClasses } from '../lib/matchUtils.js';
 
-export function CommentaryTab({ balls = [] }) {
+export function CommentaryTab({ balls = [], loading = false }) {
   const ordered = [...balls].reverse();
+
+  if (loading && ordered.length === 0) {
+    return (
+      <div aria-label="Loading commentary" className="space-y-2">
+        {[1, 2, 3, 4].map((idx) => (
+          <div
+            key={idx}
+            className="min-h-[92px] rounded-2xl border border-slate-800/80 bg-[#0d1626] p-3.5"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex flex-col items-center gap-1.5">
+                <div className="h-3 w-7 animate-pulse rounded bg-slate-800" />
+                <div className="h-7 w-7 animate-pulse rounded-full bg-slate-800" />
+              </div>
+              <div className="flex-1 space-y-2">
+                <div className="h-3 w-36 animate-pulse rounded bg-slate-800" />
+                <div className="h-3.5 w-full animate-pulse rounded bg-slate-800/70" />
+                <div className="h-3 w-2/3 animate-pulse rounded bg-slate-800/50" />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   if (ordered.length === 0) {
     return (
-      <div className="rounded-2xl border border-slate-800/80 bg-[#0d1626] p-8 text-center">
-        <p className="text-sm font-semibold text-slate-300">Waiting for the next delivery…</p>
-        <p className="mt-1 text-xs text-slate-500">
-          Live ball-by-ball updates and AI commentary will stream here automatically.
+      <div className="flex min-h-[200px] flex-col items-center justify-center rounded-2xl border border-slate-800/80 bg-[#0d1626] p-8 text-center">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/10 ring-1 ring-emerald-500/30">
+          <Radio className="h-5 w-5 text-emerald-400" />
+        </div>
+        <p className="mt-3 text-sm font-semibold text-slate-200">No deliveries yet</p>
+        <p className="mt-1 max-w-xs text-xs text-slate-400">
+          Ball-by-ball updates and AI commentary will stream here automatically the moment the match bowls.
         </p>
       </div>
     );
@@ -79,7 +107,7 @@ export function CommentaryTab({ balls = [] }) {
                   {ball.commentary}
                 </p>
 
-                <div className="mt-1.5 flex items-center gap-1.5 text-[10px]">
+                <div className="mt-1.5 flex min-h-[18px] items-center gap-1.5 text-[10px]">
                   {ball.aiPatched ? (
                     <span className="inline-flex items-center gap-1 font-medium text-emerald-400/90">
                       <Sparkles className="h-3 w-3" />
