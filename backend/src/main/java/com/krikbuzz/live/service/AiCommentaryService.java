@@ -16,6 +16,8 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,9 +28,18 @@ import org.springframework.stereotype.Service;
  * M6(a) Non-Blocking AI Ball Commentary & G2 AI Innings Summary.
  * Always executed asynchronously on aiExecutor AFTER the ball DB transaction commits
  * and AFTER the raw ball frame has already been broadcast over /ws.
+ *
+ * Quota isolation for Gemini Free Tier:
+ * - Calls Gemini for ball commentary ONLY on high-impact balls (wicket, runs >= 4, or end of over)
+ *   AND only when at least 12_000ms have elapsed since the previous Gemini commentary call.
+ * - Routine balls (0, 1, 2, 3 mid-over) and calls during the 12s cooldown use deterministic
+ *   cricket commentary immediately without hitting Gemini or tripping the circuit breaker.
+ * - askMatch, moderateMessage, and generateInningsSummary remain completely unthrottled by this cooldown.
  */
 @Service
 public class AiCommentaryService {
+
+    public static final long COMMENTARY_AI_COOLDOWN_MS = 12_000L;
 
     private static final Logger log = LoggerFactory.getLogger(AiCommentaryService.class);
     private static final TypeReference<List<String>> LIST_STRING_TYPE = new TypeReference<>() {};
@@ -38,6 +49,8 @@ public class AiCommentaryService {
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final MatchWebSocketHandler wsHub;
+    private final AtomicLong lastCommentaryAiCallMs = new AtomicLong(0L);
+    private volatile LongSupplier clockMs = System::currentTimeMillis;
 
     public AiCommentaryService(
             AiClient aiClient,
@@ -51,6 +64,35 @@ public class AiCommentaryService {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
         this.wsHub = wsHub;
+    }
+
+    public void setClockMs(LongSupplier clockMs) {
+        this.clockMs = clockMs != null ? clockMs : System::currentTimeMillis;
+    }
+
+    public void resetCommentaryCooldown() {
+        lastCommentaryAiCallMs.set(0L);
+    }
+
+    public static boolean isHighImpactBall(BallRecord ball) {
+        if (ball == null) {
+            return false;
+        }
+        boolean isEndOfOver = ball.isLegal() && ball.ballInOver() == 6;
+        return ball.isWicket() || ball.runsTotal() >= 4 || isEndOfOver;
+    }
+
+    boolean tryAcquireCommentaryAiSlot() {
+        long now = clockMs.getAsLong();
+        while (true) {
+            long last = lastCommentaryAiCallMs.get();
+            if (last > 0L && (now - last) < COMMENTARY_AI_COOLDOWN_MS) {
+                return false;
+            }
+            if (lastCommentaryAiCallMs.compareAndSet(last, now)) {
+                return true;
+            }
+        }
     }
 
     @Async("aiExecutor")
@@ -73,9 +115,11 @@ public class AiCommentaryService {
             ctx.put("wicketType", ball.wicketType());
             ctx.put("batterOut", ball.batterOut());
 
-            // Quota Guard: skip Gemini for idle auto-simulated demo matches with zero connected WS clients
+            boolean idleAutoDemo = fromAutoSimulator && wsHub.getClientCount(ball.matchId()) == 0;
+            boolean useAi = !idleAutoDemo && isHighImpactBall(ball) && tryAcquireCommentaryAiSlot();
+
             String commentary;
-            if (fromAutoSimulator && wsHub.getClientCount(ball.matchId()) == 0) {
+            if (!useAi) {
                 commentary = GeminiAiClient.buildFallbackCommentary(ctx);
             } else {
                 commentary = aiClient.generateCommentary(ctx);

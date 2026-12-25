@@ -14,6 +14,7 @@ import com.krikbuzz.live.ai.MatchFactSheetService;
 import com.krikbuzz.live.config.AppProperties;
 import com.krikbuzz.live.cricket.Teams;
 import com.krikbuzz.live.model.ModerationResult;
+import com.krikbuzz.live.service.AiCommentaryService;
 import com.krikbuzz.live.service.ChatRateLimiter;
 import com.krikbuzz.live.service.ChatService;
 import com.krikbuzz.live.service.MatchService;
@@ -74,6 +75,9 @@ class Phase2IntegrationTest {
     private ChatRateLimiter chatRateLimiter;
 
     @Autowired
+    private AiCommentaryService aiCommentaryService;
+
+    @Autowired
     private AppProperties properties;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -129,6 +133,7 @@ class Phase2IntegrationTest {
     @SuppressWarnings("unchecked")
     void resetAiStubs() {
         chatRateLimiter.reset();
+        aiCommentaryService.resetCommentaryCooldown();
         doReturn(ModerationResult.allow()).when(aiClient).moderateMessage(anyString());
         doAnswer(inv -> {
             Map<String, Object> ctx = (Map<String, Object>) inv.getArgument(0);

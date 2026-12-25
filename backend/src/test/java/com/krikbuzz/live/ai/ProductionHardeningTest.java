@@ -5,6 +5,8 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.krikbuzz.live.config.AppProperties;
+import com.krikbuzz.live.model.BallRecord;
+import com.krikbuzz.live.service.AiCommentaryService;
 import com.krikbuzz.live.service.DemoSimulator;
 import com.krikbuzz.live.service.MatchService;
 import com.krikbuzz.live.ws.MatchWebSocketHandler;
@@ -12,11 +14,14 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class ProductionHardeningTest {
 
@@ -126,5 +131,70 @@ class ProductionHardeningTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void asyncCommentaryCallsGeminiOnlyOnHighImpactBallsWith12sCooldown() {
+        AiClient aiClient = mock(AiClient.class);
+        MatchFactSheetService factSheetService = mock(MatchFactSheetService.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        MatchWebSocketHandler wsHub = mock(MatchWebSocketHandler.class);
+
+        when(wsHub.getClientCount("demo")).thenReturn(2);
+        when(aiClient.generateCommentary(any())).thenReturn("BIG_AI_MOMENT");
+        when(factSheetService.buildFactSheet("demo")).thenReturn(Map.of(
+                "battingTeam", Map.of("name", "Mumbai Strikers"),
+                "score", Map.of("runs", 40, "wickets", 1, "overs", "2.0", "runRate", 20.0)
+        ));
+        when(aiClient.generateInningsSummary(any(), anyInt()))
+                .thenReturn(List.of("H1", "H2", "H3"));
+
+        AtomicLong clock = new AtomicLong(100_000L);
+        AiCommentaryService service = new AiCommentaryService(
+                aiClient, factSheetService, jdbcTemplate, new ObjectMapper(), wsHub
+        );
+        service.setClockMs(clock::get);
+
+        // Routine balls (0, 1, 2, 3 mid-over) MUST skip Gemini completely
+        for (int runs : List.of(0, 1, 2, 3)) {
+            BallRecord routine = ballRecord(runs, runs, false, true, runs, runs == 0 ? "DOT" : "RUN");
+            service.generateAndPublishCommentary(routine, true);
+        }
+        verify(aiClient, never()).generateCommentary(any());
+
+        // High-impact ball (FOUR) calls Gemini
+        service.generateAndPublishCommentary(ballRecord(5, 1, false, true, 4, "FOUR"), true);
+        verify(aiClient, times(1)).generateCommentary(any());
+
+        // Rapid consecutive wicket within 12s cooldown MUST skip Gemini
+        clock.addAndGet(5_000L);
+        service.generateAndPublishCommentary(ballRecord(6, 2, true, true, 0, "WICKET"), true);
+        verify(aiClient, times(1)).generateCommentary(any());
+
+        // End of over still within 12s cooldown MUST skip Gemini
+        clock.addAndGet(6_999L);
+        service.generateAndPublishCommentary(ballRecord(7, 6, false, true, 0, "DOT"), true);
+        verify(aiClient, times(1)).generateCommentary(any());
+
+        // generateInningsSummary MUST stay completely unthrottled by commentary cooldown
+        service.generateAndPublishInningsSummary("demo", 1, 1);
+        verify(aiClient, times(1)).generateInningsSummary(any(), eq(1));
+
+        // Exactly 12_000ms after first AI commentary call -> next high-impact ball (end of over) invokes Gemini
+        clock.addAndGet(1L);
+        service.generateAndPublishCommentary(ballRecord(8, 6, false, true, 1, "RUN"), true);
+        verify(aiClient, times(2)).generateCommentary(any());
+    }
+
+    private static BallRecord ballRecord(
+            int seq, int ballInOver, boolean isWicket, boolean isLegal, int runsTotal, String eventTag
+    ) {
+        return new BallRecord(
+                seq, "demo", 1, 1, 0, ballInOver, "0." + ballInOver,
+                isLegal, runsTotal, 0, runsTotal, null,
+                isWicket, isWicket ? "bowled" : null, isWicket ? "R. Sharma" : null,
+                "R. Sharma", "I. Kishan", "D. Chahar",
+                eventTag, "default", Map.of(), OffsetDateTime.now()
+        );
     }
 }
