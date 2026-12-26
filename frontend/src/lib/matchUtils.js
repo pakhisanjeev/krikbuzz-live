@@ -231,3 +231,75 @@ export function computeOverLabelFromBall(ball) {
   }
   return `${ball.overDisplay || '0.0'}*`;
 }
+
+/**
+ * Computes the dynamic scoreboard status banner, fixing stale "Innings break" text
+ * once Innings 2 balls begin being bowled.
+ */
+export function getChaseStatusBanner(scoreboard) {
+  if (!scoreboard) return null;
+
+  const innings = Number(scoreboard.innings ?? 1);
+  const phase = scoreboard.phase || 'LIVE';
+  const target = scoreboard.target != null ? Number(scoreboard.target) : null;
+  const oversLimit = Number(scoreboard.oversLimit ?? 20);
+  const maxBalls = oversLimit * 6;
+  const runs = Number(scoreboard.score?.runs ?? 0);
+  const wickets = Number(scoreboard.score?.wickets ?? 0);
+  const legalBalls = Number(scoreboard.score?.legalBalls ?? 0);
+  const battingName = scoreboard.battingTeam?.name || scoreboard.battingTeam?.code || 'Batting side';
+  const bowlingName = scoreboard.bowlingTeam?.name || scoreboard.bowlingTeam?.code || 'Bowling side';
+  const rawResult = typeof scoreboard.result === 'string' ? scoreboard.result.trim() : '';
+  const isBreakResult = /^innings break/i.test(rawResult);
+
+  if (innings === 2 && target != null) {
+    const chaseEnded =
+      phase === 'COMPLETED' || runs >= target || wickets >= 10 || legalBalls >= maxBalls;
+
+    if (chaseEnded) {
+      if (rawResult && !isBreakResult) {
+        return { kind: 'result', text: rawResult };
+      }
+      if (runs >= target) {
+        const wLeft = Math.max(0, 10 - wickets);
+        return {
+          kind: 'result',
+          text: `${battingName} won by ${wLeft} ${wLeft === 1 ? 'wicket' : 'wickets'}.`,
+        };
+      }
+      const targetScore = target - 1;
+      if (runs === targetScore) {
+        return { kind: 'result', text: 'Match tied.' };
+      }
+      const margin = Math.max(0, targetScore - runs);
+      return {
+        kind: 'result',
+        text: `${bowlingName} won by ${margin} ${margin === 1 ? 'run' : 'runs'}.`,
+      };
+    }
+
+    if (legalBalls === 0 && runs === 0) {
+      return {
+        kind: 'break',
+        text: rawResult || `Innings break — ${battingName} need ${target} ${target === 1 ? 'run' : 'runs'} in ${oversLimit} overs.`,
+      };
+    }
+
+    const runsNeeded = Math.max(0, target - runs);
+    const ballsRemaining = Math.max(0, maxBalls - legalBalls);
+    return {
+      kind: 'chase',
+      text: `${battingName} need ${runsNeeded} ${runsNeeded === 1 ? 'run' : 'runs'} off ${ballsRemaining} ${ballsRemaining === 1 ? 'ball' : 'balls'}`,
+    };
+  }
+
+  if (phase === 'INNINGS_BREAK' && rawResult) {
+    return { kind: 'break', text: rawResult };
+  }
+
+  if (rawResult && !isBreakResult) {
+    return { kind: 'result', text: rawResult };
+  }
+
+  return null;
+}

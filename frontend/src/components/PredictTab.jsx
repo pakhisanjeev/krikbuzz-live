@@ -187,6 +187,8 @@ export function PredictTab({
                 <button
                   key={b.id}
                   type="button"
+                  aria-pressed={selected}
+                  aria-label={`Predict ${b.label} runs`}
                   onClick={() => setBucket(b.id)}
                   className={`rounded-xl border p-2.5 text-center transition ${
                     selected
@@ -224,6 +226,8 @@ export function PredictTab({
 
           {feedback && (
             <div
+              role={feedback.type === 'error' || feedback.type === 'locked' ? 'alert' : 'status'}
+              aria-live="polite"
               className={`rounded-xl border px-3 py-2 text-xs ${
                 feedback.type === 'success'
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Sparkles, Target, Trophy } from 'lucide-react';
-import { getBallPillClasses } from '../lib/matchUtils.js';
+import { getBallPillClasses, getChaseStatusBanner } from '../lib/matchUtils.js';
 
 export function ScoreboardCard({ match, scoreboard, summaries = [], loading = false }) {
   const [summaryExpanded, setSummaryExpanded] = useState(true);
@@ -49,9 +49,13 @@ export function ScoreboardCard({ match, scoreboard, summaries = [], loading = fa
   const firstInnSummary = Array.isArray(scoreboard.inningsSummary)
     ? scoreboard.inningsSummary.find((s) => Number(s.innings) === 1)
     : null;
+  const statusBanner = getChaseStatusBanner(scoreboard);
 
   return (
-    <section className="min-h-[280px] overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-[#0f1c31] via-[#0d1626] to-[#0a1322] shadow-xl shadow-black/30 sm:min-h-[256px]">
+    <section
+      aria-label="Live scoreboard"
+      className="min-h-[280px] overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-[#0f1c31] via-[#0d1626] to-[#0a1322] shadow-xl shadow-black/30 sm:min-h-[256px]"
+    >
       {/* Top Broadcast Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/40 px-3.5 py-2 sm:px-4">
         <div className="flex items-center gap-2 text-[11px] font-semibold">
@@ -79,7 +83,7 @@ export function ScoreboardCard({ match, scoreboard, summaries = [], loading = fa
 
       {/* Main Scoreline */}
       <div className="p-3.5 sm:p-4">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-3" aria-live="polite" aria-atomic="true">
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
@@ -127,18 +131,25 @@ export function ScoreboardCard({ match, scoreboard, summaries = [], loading = fa
           </div>
         </div>
 
-        {/* Result / Target equation banner */}
-        {scoreboard.result ? (
-          <div className="mt-2.5 flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-200">
-            <Trophy className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            <span>{scoreboard.result}</span>
+        {/* Dynamic live chase / innings break / result banner */}
+        {statusBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`mt-2.5 flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium tabular-nums ${
+              statusBanner.kind === 'result'
+                ? 'border-sky-500/30 bg-sky-500/10 text-sky-200'
+                : statusBanner.kind === 'chase'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+            }`}
+          >
+            {statusBanner.kind === 'result' && (
+              <Trophy className="h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
+            )}
+            <span>{statusBanner.text}</span>
           </div>
-        ) : scoreboard.target != null && scoreboard.requiredRuns != null ? (
-          <p className="mt-2 text-xs font-medium text-amber-200/90 tabular-nums">
-            {battingTeam.name} need <span className="font-bold">{scoreboard.requiredRuns}</span> runs in{' '}
-            <span className="font-bold">{scoreboard.ballsRemaining}</span> balls
-          </p>
-        ) : null}
+        )}
 
         {/* Batters & Bowler grid */}
         <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -230,6 +241,8 @@ export function ScoreboardCard({ match, scoreboard, summaries = [], loading = fa
         <div className="border-t border-emerald-500/20 bg-emerald-950/25">
           <button
             type="button"
+            aria-expanded={summaryExpanded}
+            aria-label={`Toggle AI Innings ${latestSummary.innings} Summary`}
             onClick={() => setSummaryExpanded((v) => !v)}
             className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition hover:bg-emerald-500/10 sm:px-4"
           >

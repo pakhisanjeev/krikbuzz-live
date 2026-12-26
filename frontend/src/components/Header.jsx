@@ -81,10 +81,11 @@ export function Header({
               <button
                 type="button"
                 onClick={onLogout}
+                aria-label={`Log out ${user.name}`}
                 title={`Logout (${user.name} • ${user.role})`}
                 className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200"
               >
-                <LogOut className="h-3.5 w-3.5" />
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Logout</span>
               </button>
             </div>
@@ -92,16 +93,21 @@ export function Header({
             <button
               type="button"
               onClick={onOpenAuth}
+              aria-label="Open sign in or fan signup dialog"
               className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-sm shadow-emerald-500/25 transition hover:bg-emerald-400 active:scale-[0.98]"
             >
-              <LogIn className="h-3.5 w-3.5" />
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Sign in</span>
             </button>
           )}
         </div>
 
         {/* Match Selector */}
-        <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar sm:order-2 sm:w-auto">
+        <div
+          role="tablist"
+          aria-label="Select live match"
+          className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar sm:order-2 sm:w-auto"
+        >
           {(matches.length > 0
             ? matches
             : [
@@ -114,6 +120,9 @@ export function Header({
               <button
                 key={match.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
+                aria-label={`Switch to ${match.shortTitle || match.id}${match.status === 'live' ? ' (live)' : ''}`}
                 onClick={() => onSelectMatch(match.id)}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
                   active

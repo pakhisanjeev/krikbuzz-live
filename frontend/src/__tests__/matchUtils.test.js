@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPredictionPayload,
   formatOverLabel,
+  getChaseStatusBanner,
   getNextUnlockedOver,
   isOverLocked,
   mergeBall,
@@ -145,5 +146,55 @@ describe('Offline PWA snapshot storage', () => {
     expect(loaded.balls[59].seq).toBe(70);
     expect(loaded.leaderboard[0].points).toBe(10);
     expect(loaded.summaries[0].highlights.length).toBe(3);
+  });
+});
+
+describe('Live 2nd-innings chase banner', () => {
+  it('shows dynamic chase equation instead of stale innings break message once chasing begins', () => {
+    const base = {
+      innings: 2,
+      oversLimit: 20,
+      target: 151,
+      battingTeam: { name: 'Chennai Royals', code: 'CHE' },
+      bowlingTeam: { name: 'Mumbai Strikers', code: 'MUM' },
+      result: 'Innings break — Chennai Royals need 151 runs in 20 overs.',
+    };
+
+    // Before ball 1 of innings 2: keep innings break banner
+    expect(
+      getChaseStatusBanner({ ...base, phase: 'INNINGS_BREAK', score: { runs: 0, wickets: 0, legalBalls: 0 } })
+    ).toEqual({
+      kind: 'break',
+      text: 'Innings break — Chennai Royals need 151 runs in 20 overs.',
+    });
+
+    // Mid-chase: replace stale break text with live chase equation
+    expect(
+      getChaseStatusBanner({ ...base, phase: 'LIVE', score: { runs: 150, wickets: 4, legalBalls: 119 } })
+    ).toEqual({
+      kind: 'chase',
+      text: 'Chennai Royals need 1 run off 1 ball',
+    });
+
+    // Normal plural chase equation
+    expect(
+      getChaseStatusBanner({ ...base, phase: 'LIVE', score: { runs: 61, wickets: 2, legalBalls: 42 } })
+    ).toEqual({
+      kind: 'chase',
+      text: 'Chennai Royals need 90 runs off 78 balls',
+    });
+
+    // Target reached / completed shows result
+    expect(
+      getChaseStatusBanner({
+        ...base,
+        phase: 'COMPLETED',
+        result: 'Chennai Royals won by 6 wickets.',
+        score: { runs: 152, wickets: 4, legalBalls: 114 },
+      })
+    ).toEqual({
+      kind: 'result',
+      text: 'Chennai Royals won by 6 wickets.',
+    });
   });
 });

@@ -416,7 +416,11 @@ export default function App() {
 
           {/* Right Column (Desktop only): Tabbed Interactive Hub */}
           <aside className="hidden lg:col-span-5 lg:sticky lg:top-[68px] lg:block">
-            <div className="mb-3 flex gap-1 rounded-2xl border border-slate-800/90 bg-[#0d1626] p-1">
+            <div
+              role="tablist"
+              aria-label="Match interactive tabs"
+              className="mb-3 flex gap-1 rounded-2xl border border-slate-800/90 bg-[#0d1626] p-1"
+            >
               {desktopTabs.map((tab) => {
                 const Icon = tab.icon;
                 const active = activeDesktopTab === tab.id;
@@ -424,6 +428,9 @@ export default function App() {
                   <button
                     key={tab.id}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-label={tab.label}
                     onClick={() => setActiveTab(tab.id)}
                     className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
                       active
@@ -450,6 +457,8 @@ export default function App() {
         className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-800/90 bg-[#070d17]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
         <div
+          role="tablist"
+          aria-label="Match views"
           className="mx-auto grid max-w-lg"
           style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
         >
@@ -460,6 +469,9 @@ export default function App() {
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
+                aria-label={tab.label}
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10px] font-semibold transition ${
                   active
