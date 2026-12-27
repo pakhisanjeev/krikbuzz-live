@@ -13,6 +13,7 @@ public class AppProperties {
     private Simulator simulator = new Simulator();
     private Cors cors = new Cors();
     private Ai ai = new Ai();
+    private Redis redis = new Redis();
     private String frontendDist = "";
     private String pgSsl = "";
 
@@ -54,6 +55,14 @@ public class AppProperties {
 
     public void setAi(Ai ai) {
         this.ai = ai;
+    }
+
+    public Redis getRedis() {
+        return redis;
+    }
+
+    public void setRedis(Redis redis) {
+        this.redis = redis;
     }
 
     public String getFrontendDist() {
@@ -253,6 +262,27 @@ public class AppProperties {
 
         public void setAskTimeoutMs(long askTimeoutMs) {
             this.askTimeoutMs = askTimeoutMs;
+        }
+    }
+
+    public static class Redis {
+        private String url = "";
+        private String channel = "krikbuzz:match:events";
+
+        public String getUrl() {
+            return url == null ? "" : url.trim();
+        }
+
+        public void setUrl(String url) {
+            this.url = url;
+        }
+
+        public String getChannel() {
+            return (channel == null || channel.isBlank()) ? "krikbuzz:match:events" : channel.trim();
+        }
+
+        public void setChannel(String channel) {
+            this.channel = channel;
         }
     }
 }

@@ -37,7 +37,7 @@
 - **`cricket/`**: `Teams` (T20 rosters) and pure, side-effect-free `CricketEngine` (legal vs extra deliveries, strike/bowler rotation, maidens, FOW, innings transition, cycle rollover).
 - **`ai/`**: `AiClient` interface, hardened `GeminiAiClient` (timeouts, sanitized error snippets, circuit breaker), and deterministic `MatchFactSheetService` (computes grounded Fact Sheet JSON + fallback answers/summaries directly from PostgreSQL).
 - **`service/`**: `JwtService`, `AuthService`, `MatchService`, `PredictionService`, `ChatRateLimiter`, `ChatModerationService`, `ChatService`, `AiCommentaryService`, `BallCommittedEvent`, `MatchEventListener`, `DatabaseSeeder`, `DemoSimulator`.
-- **`ws/`**: `MatchWebSocketHandler` (thread-safe `ConcurrentWebSocketSessionDecorator` + per-socket `BUFFERING -> LIVE` replay hub + single pre-serialized JSON fan-out).
+- **`ws/`**: `MatchWebSocketHandler` (thread-safe `ConcurrentWebSocketSessionDecorator` + per-socket `BUFFERING -> LIVE` replay hub + single pre-serialized JSON fan-out) and `MatchEventBus` (optional lightweight Jedis 5.2.0 Redis Pub/Sub fan-out bus with per-JVM `instanceId` dedupe and automatic local fallback).
 - **`controller/`**: `HealthController`, `AuthController`, `MatchController`, `PredictionController`, `ChatController`, `SpaFallbackController`, `GlobalExceptionHandler`.
 
 ---
@@ -115,10 +115,20 @@ Executed against production using `node scripts/load-test-ws.mjs --url=https://k
 
 ---
 
+## Multi-Instance WebSocket Scaling (G1 — Implemented)
+
+To scale beyond a single backend instance without sacrificing the 512 MB RAM budget on single-node Render Free Tier deployments:
+
+- **Lightweight Jedis Pub/Sub (`MatchEventBus.java`):** Built on `redis.clients:jedis:5.2.0` (avoiding Lettuce/Netty off-heap overhead). `REDIS_URL` is strictly optional — when blank or unreachable, the server logs `mode=local` and operates purely in-memory with zero startup failures or blocked ball deliveries.
+- **Non-Blocking Publish & Self-Origin Deduplication:** When `REDIS_URL` (`redis://` or `rediss://`) is set, each JVM generates a UUID `instanceId`. Local events (`ball`, `chat`, `leaderboard`, `commentary`, `innings_summary`) fan out immediately to local WebSocket sessions and then enqueue an envelope `{ "originInstanceId", "matchId", "payload" }` onto a bounded single-thread executor (`redis-pub`, queue capacity `64`) backed by a small Jedis pool (`maxTotal=4`, `1.5s` timeout). A single daemon subscriber thread (`redis-pubsub-sub`) listens on `krikbuzz:match:events` with `1s -> 15s` exponential reconnect backoff, drops envelopes matching its own `instanceId`, and dispatches remote `ball` events through `MatchWebSocketHandler.handleRemoteEvent` so the `BUFFERING -> LIVE` deduplication state machine remains intact.
+- **Leader Election Flag (`DEMO_SIMULATOR_ENABLED`):** Defaults to `true`. In a 2-instance setup (`docker-compose.scale.yml`), `backend-1` runs on `:8081` with `DEMO_SIMULATOR_ENABLED=true` and `backend-2` runs on `:8082` with `DEMO_SIMULATOR_ENABLED=false`, verified end-to-end by `scripts/verify-scale-pubsub.mjs`.
+
+---
+
 ## Scaling to 100k Concurrent Viewers
 
 1. **Horizontal Stateless Compute:** Run multiple Spring Boot pods behind an L7 WebSocket-aware load balancer (ALB / Envoy / Cloudflare) terminating TLS at the edge.
-2. **Distributed Fan-Out Bus:** Replace in-process room maps with **Redis Pub/Sub** or **Apache Kafka** partitioned by `matchId`; the pod committing a ball publishes once after PostgreSQL `COMMIT`, and every edge pod fans out to its local WS rooms (preserving the `BUFFERING -> LIVE` replay contract per socket).
+2. **Distributed Fan-Out Bus:** **Redis Pub/Sub (`MatchEventBus`, implemented for G1)** already synchronizes match events across instances; at 100k+ scale, graduate to sharded Redis Cluster channels or **Apache Kafka** partitioned by `matchId` for durable fan-out.
 3. **Read Scaling & Caching:** Cache hot scoreboard snapshots, recent 60 balls, and leaderboards in **Redis**; offload `GET /api/matches/{id}/balls?since=...` replay reads and Fact Sheet queries to **PostgreSQL read replicas**.
 4. **Dedicated AI Worker Pool:** Decouple commentary, moderation, and innings summary generation behind a dedicated queue/worker service so LLM latency and quota limits never share threads or memory with live match serving.
 5. **Full Observability & Stronger Hashing:** On 2 GB+ nodes, enable OpenTelemetry tracing/metrics (Prometheus + Grafana) and upgrade password hashing to **Argon2id**.

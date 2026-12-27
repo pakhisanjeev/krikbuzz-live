@@ -1,6 +1,7 @@
 package com.krikbuzz.live.ws;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.krikbuzz.live.model.BallRecord;
 import com.krikbuzz.live.model.ChatMessageRecord;
@@ -70,6 +71,7 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
 
     private final MatchService matchService;
     private final ObjectMapper objectMapper;
+    private final MatchEventBus eventBus;
     private final ConcurrentHashMap<String, Set<ClientEntry>> rooms = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ClientEntry> sessionIndex = new ConcurrentHashMap<>();
     private final ExecutorService replayExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -78,11 +80,13 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
     private volatile BiFunction<String, Integer, List<BallRecord>> replaySupplier;
     private volatile Function<String, Integer> lastSeqSupplier;
 
-    public MatchWebSocketHandler(MatchService matchService, ObjectMapper objectMapper) {
+    public MatchWebSocketHandler(MatchService matchService, ObjectMapper objectMapper, MatchEventBus eventBus) {
         this.matchService = matchService;
         this.objectMapper = objectMapper;
+        this.eventBus = eventBus;
         this.replaySupplier = matchService::getBallsSince;
         this.lastSeqSupplier = matchService::getMatchLastSeq;
+        this.eventBus.setRemoteEventHandler(this::handleRemoteEvent);
     }
 
     public void setReplaySupplier(BiFunction<String, Integer, List<BallRecord>> replaySupplier) {
@@ -226,18 +230,45 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * Pre-serializes the JSON payload ONCE per ball before fanning out to all subscribed sessions.
+     * Pre-serializes the JSON payload ONCE per ball, fans out immediately to local sessions,
+     * and publishes asynchronously to Redis Pub/Sub (when configured) so peer instances fan out too.
      */
     public int broadcastBall(BallRecord ball) {
-        Set<ClientEntry> room = rooms.get(ball.matchId());
+        String rawJson = toJsonString(formatBallWsMessage(ball));
+        int sentCount = fanOutLocalBall(ball.matchId(), ball.seq(), new TextMessage(rawJson));
+        eventBus.publishAsync(ball.matchId(), rawJson);
+        return sentCount;
+    }
+
+    /**
+     * Fans out a remote event received from Redis Pub/Sub strictly to local sessions
+     * (never re-publishes to Redis). Ball events flow through the BUFFERING -> LIVE state machine.
+     */
+    public int handleRemoteEvent(String matchId, String rawPayloadJson) {
+        if (matchId == null || rawPayloadJson == null || rawPayloadJson.isBlank()) {
+            return 0;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(rawPayloadJson);
+            String type = root.path("type").asText("");
+            if ("ball".equals(type) && root.hasNonNull("seq") && root.get("seq").isNumber()) {
+                int seq = root.get("seq").asInt();
+                return fanOutLocalBall(matchId, seq, new TextMessage(rawPayloadJson));
+            }
+            return fanOutLocalEvent(matchId, new TextMessage(rawPayloadJson));
+        } catch (Exception ex) {
+            log.warn("[ws] Failed to dispatch remote event for match={}: {}", matchId, ex.getMessage());
+            return 0;
+        }
+    }
+
+    private int fanOutLocalBall(String matchId, int seq, TextMessage message) {
+        Set<ClientEntry> room = rooms.get(matchId);
         if (room == null || room.isEmpty()) {
             return 0;
         }
 
-        int seq = ball.seq();
-        TextMessage message = serializeBall(ball);
         int sentCount = 0;
-
         for (ClientEntry entry : room) {
             synchronized (entry.stateLock) {
                 if (entry.closed) {
@@ -294,11 +325,17 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
     }
 
     private int broadcastEvent(String matchId, Map<String, Object> payload) {
+        String rawJson = toJsonString(payload);
+        int sentCount = fanOutLocalEvent(matchId, new TextMessage(rawJson));
+        eventBus.publishAsync(matchId, rawJson);
+        return sentCount;
+    }
+
+    private int fanOutLocalEvent(String matchId, TextMessage message) {
         Set<ClientEntry> room = rooms.get(matchId);
         if (room == null || room.isEmpty()) {
             return 0;
         }
-        TextMessage message = serializeMap(payload);
         int sentCount = 0;
         for (ClientEntry entry : room) {
             synchronized (entry.stateLock) {
@@ -335,12 +372,12 @@ public class MatchWebSocketHandler extends TextWebSocketHandler {
     }
 
     private TextMessage serializeBall(BallRecord ball) {
-        return serializeMap(formatBallWsMessage(ball));
+        return new TextMessage(toJsonString(formatBallWsMessage(ball)));
     }
 
-    private TextMessage serializeMap(Map<String, Object> payload) {
+    private String toJsonString(Map<String, Object> payload) {
         try {
-            return new TextMessage(objectMapper.writeValueAsString(payload));
+            return objectMapper.writeValueAsString(payload);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to serialize WebSocket message.", ex);
         }

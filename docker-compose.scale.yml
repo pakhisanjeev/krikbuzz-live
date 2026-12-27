@@ -1,0 +1,72 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: krikbuzz
+      POSTGRES_USER: krikbuzz
+      POSTGRES_PASSWORD: krikbuzz
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U krikbuzz -d krikbuzz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend-1:
+    image: krikbuzz-live:scale
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      PORT: "8081"
+      DATABASE_URL: "${SCALE_DATABASE_URL:-postgresql://krikbuzz:krikbuzz@postgres:5432/krikbuzz?sslmode=disable}"
+      PG_SSL: "${SCALE_PG_SSL:-false}"
+      REDIS_URL: "redis://redis:6379"
+      DEMO_SIMULATOR_ENABLED: "true"
+      SIMULATOR_INTERVAL_MS: "${SIMULATOR_INTERVAL_MS:-2500}"
+      JWT_SECRET: "${JWT_SECRET:-local-scale-test-secret-key-32bytes}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL:-admin@krikbuzz.live}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-AdminScaleTest123!}"
+      GEMINI_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  backend-2:
+    image: krikbuzz-live:scale
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8082:8082"
+    environment:
+      PORT: "8082"
+      DATABASE_URL: "${SCALE_DATABASE_URL:-postgresql://krikbuzz:krikbuzz@postgres:5432/krikbuzz?sslmode=disable}"
+      PG_SSL: "${SCALE_PG_SSL:-false}"
+      REDIS_URL: "redis://redis:6379"
+      DEMO_SIMULATOR_ENABLED: "false"
+      SIMULATOR_INTERVAL_MS: "${SIMULATOR_INTERVAL_MS:-2500}"
+      JWT_SECRET: "${JWT_SECRET:-local-scale-test-secret-key-32bytes}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL:-admin@krikbuzz.live}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-AdminScaleTest123!}"
+      GEMINI_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy

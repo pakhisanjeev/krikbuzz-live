@@ -18,8 +18,10 @@ Real-time, mobile-first cricket match centre built with **Java 21 / Spring Boot 
 | **AI-Moderated Fan Chat (M5)** | Realtime chat with a thread-safe sliding-window rate limiter (**5 msg / 10s -> `429`**) and 2-tier abuse moderation (English + Hindi/Hinglish/threat regex + Gemini check -> **`422`**, never saved or broadcast). | `POST /api/matches/{id}/chat`, `GET /api/matches/{id}/chat?limit=50` |
 | **Grounded AI Assistant & Commentary (M6 & G2)** | Deterministic PostgreSQL Fact Sheet JSON passed to Gemini (`gemini-3.5-flash-lite`) for grounded **Ask the Match** Q&A (refuses off-match/unanswerable questions). Async `@Async("aiExecutor")` commentary (12s cooldown on high-impact balls) and 3-bullet **AI Innings Summaries** never block ball broadcasts. | `POST /api/matches/{id}/ask`, `GET /api/matches/{id}/summaries`, `type: "commentary"`, `type: "innings_summary"` |
 | **Mobile-First Single-Origin UI (M7)** | Dark broadcast theme (375px mobile bottom nav, desktop split dashboard), sticky scoreboard, "This Over" pills, skeleton loaders, zero-CLS guards, optimistic chat/prediction pending states, and native `<dialog>` Auth modal served from Spring Boot on one origin. | React 19, Vite 6, Tailwind CSS v4, `frontend/dist` |
-| **Bonus: Offline PWA Scorecard** | Installable standalone PWA (`manifest.webmanifest` + App Shell `sw.js` bypassing `/api` & `/ws`) with per-match `localStorage` caching (latest 60 balls, scoreboard, leaderboard, summaries), persistent offline banner, and auto-resync on reconnect. | `frontend/public/manifest.webmanifest`, `frontend/public/sw.js` |
-| **Bonus: Voice "Ask the Match"** | Browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) microphone input with listening pulse, live transcript fill, auto-submit on speech end, and optional `speechSynthesis` Read Aloud toggle. | `frontend/src/components/AskAiTab.jsx` |
+| **Bonus: Voice "Ask the Match"** | **Implemented** — Browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) mobile-safe microphone input with listening pulse, live transcript fill, auto-submit on speech end, and optional `speechSynthesis` Read Aloud toggle. | `frontend/src/components/AskAiTab.jsx` |
+| **Bonus: Wicket Push Notifications** | **Implemented** — Accessible **Wicket Alerts** toggle (`krikbuzz_wicket_alerts`) triggering PWA `ServiceWorker.showNotification` (fallback `Notification`) + in-app alert toast on newly arriving live wickets only (deduped by `seq`, never on replay). | `frontend/src/lib/wicketAlerts.js`, `frontend/public/sw.js` |
+| **Bonus: Offline PWA Scorecard** | **Implemented** — Installable standalone PWA (`manifest.webmanifest` + App Shell `sw.js` bypassing `/api` & `/ws`) with per-match `localStorage` caching (latest 60 balls, scoreboard, leaderboard, summaries), persistent offline banner, and auto-resync on reconnect. | `frontend/public/manifest.webmanifest`, `frontend/public/sw.js` |
+| **G1: Redis Pub/Sub Multi-Instance Scaling** | **Implemented** — Optional lightweight **Jedis 5.2.0** Pub/Sub event bus (`REDIS_URL`, blank defaults to local-only mode) syncing `ball`, `chat`, `leaderboard`, `commentary`, and `innings_summary` across multiple backend instances with `originInstanceId` dedupe, automatic fallback if Redis drops, and `DEMO_SIMULATOR_ENABLED` leader flag. | `MatchEventBus.java`, `docker-compose.scale.yml`, `scripts/verify-scale-pubsub.mjs` |
 
 ---
 
@@ -84,18 +86,26 @@ docker build -t krikbuzz-live .
 docker run --rm -p 3000:3000 --env-file .env krikbuzz-live
 ```
 
+### Option C — 2-Instance Scale Verification (Redis Pub/Sub — G1)
+```bash
+docker compose -f docker-compose.scale.yml up --build -d
+node scripts/verify-scale-pubsub.mjs
+docker compose -f docker-compose.scale.yml down
+```
+Runs `backend-1` (`:8081`, `DEMO_SIMULATOR_ENABLED=true`) and `backend-2` (`:8082`, `DEMO_SIMULATOR_ENABLED=false`) connected via `redis:7-alpine` (`REDIS_URL=redis://redis:6379`) and verifies both instances broadcast identical monotonic `seq` balls within `< 1000ms` with `0` gaps and `0` duplicates.
+
 ---
 
 ## Automated Tests
 
-**39 passing automated tests** (**34 Backend JUnit/Integration** + **5 Frontend Vitest**):
+**47 passing automated tests** (**38 Backend JUnit/Integration** + **9 Frontend Vitest**):
 
 ```bash
-# Backend (34 tests: unit + SpringBootTest integration against Neon PostgreSQL)
+# Backend (38 tests: unit + SpringBootTest integration against Neon PostgreSQL + Redis Pub/Sub bus unit tests)
 cd backend
 ./mvnw -B test                  # Windows: mvnw.cmd -B test
 
-# Frontend (5 unit tests: WS dedupe, commentary patch, 0-indexed over lock/map, offline cache)
+# Frontend (9 unit tests: WS dedupe, commentary patch, 0-indexed over lock/map, offline cache, chase banner, wicket alerts)
 cd ../frontend
 npm test
 ```

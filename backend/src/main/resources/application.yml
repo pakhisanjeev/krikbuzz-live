@@ -29,9 +29,12 @@ krikbuzz:
     email: ${ADMIN_EMAIL:admin@krikbuzz.live}
     password: ${ADMIN_PASSWORD:}
   simulator:
-    enabled: ${SIMULATOR_ENABLED:true}
+    enabled: ${DEMO_SIMULATOR_ENABLED:${SIMULATOR_ENABLED:true}}
     interval-ms: ${SIMULATOR_INTERVAL_MS:2500}
     match-id: demo
+  redis:
+    url: ${REDIS_URL:}
+    channel: ${REDIS_CHANNEL:krikbuzz:match:events}
   cors:
     origins: ${CORS_ORIGIN:}
   ai:
