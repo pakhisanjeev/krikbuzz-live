@@ -1,4 +1,4 @@
-import { LogIn, LogOut, Radio, ShieldCheck, User } from 'lucide-react';
+import { Bell, BellOff, LogIn, LogOut, Radio, ShieldCheck, User } from 'lucide-react';
 
 const STATUS_STYLES = {
   LIVE: {
@@ -26,8 +26,26 @@ export function Header({
   user,
   onOpenAuth,
   onLogout,
+  wicketAlertsState = 'off',
+  onToggleWicketAlerts,
 }) {
   const badge = STATUS_STYLES[wsStatus] || STATUS_STYLES.OFFLINE;
+  const alertsOn = wicketAlertsState === 'on';
+  const alertsBlocked = wicketAlertsState === 'blocked' || wicketAlertsState === 'unsupported';
+  const alertsLabel = alertsOn
+    ? 'On'
+    : wicketAlertsState === 'blocked'
+      ? 'Blocked'
+      : wicketAlertsState === 'unsupported'
+        ? 'Off'
+        : 'Off';
+  const alertsAria = alertsOn
+    ? 'Disable wicket push notifications'
+    : wicketAlertsState === 'blocked'
+      ? 'Wicket alerts blocked by browser notification permission'
+      : wicketAlertsState === 'unsupported'
+        ? 'Wicket alerts unsupported in this browser'
+        : 'Enable wicket push notifications';
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070d17]/92 backdrop-blur-md">
@@ -49,8 +67,31 @@ export function Header({
           </div>
         </div>
 
-        {/* Status + Auth */}
-        <div className="flex items-center gap-2 sm:order-3">
+        {/* Status + Wicket Alerts + Auth */}
+        <div className="flex items-center gap-1.5 sm:order-3 sm:gap-2">
+          <button
+            type="button"
+            onClick={onToggleWicketAlerts}
+            aria-pressed={alertsOn}
+            aria-label={alertsAria}
+            title={`Wicket Alerts: ${alertsLabel}`}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-wide transition sm:text-[11px] ${
+              alertsOn
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                : alertsBlocked
+                  ? 'border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+                  : 'border-slate-700 bg-slate-900/90 text-slate-300 hover:border-slate-600 hover:text-white'
+            }`}
+          >
+            {alertsOn ? (
+              <Bell className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+            ) : (
+              <BellOff className={`h-3.5 w-3.5 ${alertsBlocked ? 'text-rose-400' : 'text-slate-400'}`} aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">Wickets:</span>
+            <span>{alertsLabel}</span>
+          </button>
+
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-wider sm:text-[11px] ${badge.pill}`}
             aria-live="polite"

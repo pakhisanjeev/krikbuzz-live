@@ -22,6 +22,15 @@ import {
   mergeSummary,
   patchBallCommentary,
 } from './lib/matchUtils.js';
+import {
+  buildWicketNotification,
+  dispatchWicketNotification,
+  getNotificationPermission,
+  isWicketAlertActive,
+  loadWicketAlertsPref,
+  saveWicketAlertsPref,
+  shouldNotifyWicket,
+} from './lib/wicketAlerts.js';
 import { useMatchSocket } from './lib/useMatchSocket.js';
 import { Header } from './components/Header.jsx';
 import { ScoreboardCard } from './components/ScoreboardCard.jsx';
@@ -62,6 +71,129 @@ export default function App() {
   const [lastSeq, setLastSeq] = useState(initialSnap?.lastSeq || 0);
   const [snapshotSavedAt, setSnapshotSavedAt] = useState(initialSnap?.savedAt || null);
   const [loadingMatch, setLoadingMatch] = useState(() => !initialSnap?.scoreboard);
+
+  // Wicket push notification opt-in + browser permission + toast state
+  const [wicketAlertsEnabled, setWicketAlertsEnabled] = useState(() => loadWicketAlertsPref());
+  const [notificationPermission, setNotificationPermission] = useState(() => getNotificationPermission());
+  const [alertToast, setAlertToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const wicketAlertsEnabledRef = useRef(wicketAlertsEnabled);
+  wicketAlertsEnabledRef.current = wicketAlertsEnabled;
+  const notificationPermRef = useRef(notificationPermission);
+  notificationPermRef.current = notificationPermission;
+  const isHydratedRef = useRef(false);
+  const baselineSeqRef = useRef(initialSnap?.lastSeq || 0);
+  const lastNotifiedWicketSeqRef = useRef(0);
+
+  const showToast = useCallback((toast, durationMs = 6000) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setAlertToast(toast);
+    toastTimerRef.current = setTimeout(() => {
+      setAlertToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleToggleWicketAlerts = () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotificationPermission('unsupported');
+      setWicketAlertsEnabled(false);
+      saveWicketAlertsPref(false);
+      showToast({
+        kind: 'warning',
+        title: 'Notifications unsupported',
+        body: 'This browser does not support push notifications. Try Chrome, Edge, or Safari.',
+      });
+      return;
+    }
+
+    const currentPerm = window.Notification.permission;
+    setNotificationPermission(currentPerm);
+
+    if (isWicketAlertActive(wicketAlertsEnabled, currentPerm)) {
+      setWicketAlertsEnabled(false);
+      saveWicketAlertsPref(false);
+      showToast({
+        kind: 'info',
+        title: 'Wicket Alerts turned off',
+        body: 'You can re-enable live wicket notifications anytime.',
+      }, 3500);
+      return;
+    }
+
+    if (currentPerm === 'denied') {
+      setWicketAlertsEnabled(false);
+      saveWicketAlertsPref(false);
+      showToast({
+        kind: 'warning',
+        title: 'Wicket Alerts blocked',
+        body: 'Allow notifications in your browser site settings to receive live wicket alerts.',
+      });
+      return;
+    }
+
+    if (currentPerm === 'granted') {
+      setWicketAlertsEnabled(true);
+      saveWicketAlertsPref(true);
+      showToast({
+        kind: 'success',
+        title: 'Wicket Alerts enabled',
+        body: 'You will be notified immediately whenever a live wicket falls.',
+      }, 3500);
+      return;
+    }
+
+    // Call requestPermission() directly inside the click handler (user gesture requirement)
+    Promise.resolve(window.Notification.requestPermission())
+      .then((result) => {
+        setNotificationPermission(result);
+        if (result === 'granted') {
+          setWicketAlertsEnabled(true);
+          saveWicketAlertsPref(true);
+          showToast({
+            kind: 'success',
+            title: 'Wicket Alerts enabled',
+            body: 'Live wicket notifications are now active.',
+          }, 3500);
+        } else {
+          setWicketAlertsEnabled(false);
+          saveWicketAlertsPref(false);
+          showToast({
+            kind: 'warning',
+            title: 'Wicket Alerts blocked',
+            body: 'Notification permission was denied. Enable it in browser site settings.',
+          });
+        }
+      })
+      .catch(() => {
+        showToast({
+          kind: 'warning',
+          title: 'Could not enable alerts',
+          body: 'Browser blocked the notification permission request.',
+        });
+      });
+  };
+
+  const wicketAlertsState =
+    notificationPermission === 'unsupported'
+      ? 'unsupported'
+      : notificationPermission === 'denied'
+        ? 'blocked'
+        : isWicketAlertActive(wicketAlertsEnabled, notificationPermission)
+          ? 'on'
+          : 'off';
 
   const isAdmin = auth?.user?.role === 'admin';
   const tabs = useMemo(
@@ -137,6 +269,9 @@ export default function App() {
     setChatMessages([]);
     setMyPredictions([]);
     setLoadingMatch(!cached?.scoreboard);
+    isHydratedRef.current = false;
+    baselineSeqRef.current = cached?.lastSeq || 0;
+    lastNotifiedWicketSeqRef.current = 0;
 
     if (!isOnline) {
       setLoadingMatch(false);
@@ -165,13 +300,17 @@ export default function App() {
         if (cancelled) return;
 
         const fetchedBalls = Array.isArray(ballsRes?.balls) ? ballsRes.balls : [];
+        let hydratedMaxSeq = remoteLastSeq;
         if (fetchedBalls.length > 0) {
           setBalls((prev) => mergeBalls(prev, fetchedBalls));
           const maxSeq = fetchedBalls[fetchedBalls.length - 1].seq;
+          hydratedMaxSeq = Math.max(hydratedMaxSeq, maxSeq);
           setLastSeq((prev) => Math.max(prev, maxSeq));
         } else if (remoteLastSeq > 0) {
           setLastSeq((prev) => Math.max(prev, remoteLastSeq));
         }
+        baselineSeqRef.current = Math.max(baselineSeqRef.current, hydratedMaxSeq);
+        isHydratedRef.current = true;
 
         if (authTokenRef.current) {
           refreshMyPredictions(selectedMatchId);
@@ -206,12 +345,38 @@ export default function App() {
       if (msg.ball) {
         const incoming = { ...msg.ball, awaitingAi: true };
         setBalls((prev) => mergeBall(prev, incoming));
+
+        if (
+          shouldNotifyWicket({
+            enabled: wicketAlertsEnabledRef.current,
+            permission: notificationPermRef.current,
+            hydrated: isHydratedRef.current,
+            ball: msg.ball,
+            lastNotifiedSeq: lastNotifiedWicketSeqRef.current,
+            baselineSeq: baselineSeqRef.current,
+          })
+        ) {
+          lastNotifiedWicketSeqRef.current = msg.ball.seq;
+          const notification = buildWicketNotification(msg.ball, msg.scoreboard || msg.ball.scoreboard);
+          if (notification) {
+            dispatchWicketNotification(notification);
+            showToast({
+              kind: 'wicket',
+              title: notification.title,
+              body: notification.options.body,
+            }, 6000);
+          }
+        }
       }
       if (msg.scoreboard) {
         setScoreboard(msg.scoreboard);
       }
       if (Number.isFinite(msg.seq)) {
-        setLastSeq((prev) => Math.max(prev, Number(msg.seq)));
+        const seqNum = Number(msg.seq);
+        setLastSeq((prev) => Math.max(prev, seqNum));
+        if (!isHydratedRef.current) {
+          baselineSeqRef.current = Math.max(baselineSeqRef.current, seqNum);
+        }
       }
     },
     onCommentary: (msg) => {
@@ -359,7 +524,43 @@ export default function App() {
         user={auth?.user || null}
         onOpenAuth={() => setAuthModalOpen(true)}
         onLogout={handleLogout}
+        wicketAlertsState={wicketAlertsState}
+        onToggleWicketAlerts={handleToggleWicketAlerts}
       />
+
+      {/* Non-blocking Wicket / Alert Toast */}
+      {alertToast && (
+        <div
+          role="status"
+          aria-live={alertToast.kind === 'wicket' ? 'assertive' : 'polite'}
+          className="fixed inset-x-3 top-[70px] z-40 mx-auto max-w-md sm:inset-x-auto sm:right-5 sm:top-[68px]"
+        >
+          <div
+            className={`flex items-start justify-between gap-3 rounded-2xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-md ${
+              alertToast.kind === 'wicket'
+                ? 'border-rose-500/60 bg-rose-950/92 text-rose-50 ring-1 ring-rose-500/40'
+                : alertToast.kind === 'warning'
+                  ? 'border-amber-500/50 bg-amber-950/90 text-amber-100'
+                  : alertToast.kind === 'success'
+                    ? 'border-emerald-500/50 bg-emerald-950/90 text-emerald-100'
+                    : 'border-slate-700 bg-slate-900/95 text-slate-100'
+            }`}
+          >
+            <div className="min-w-0 text-xs leading-snug">
+              <p className="font-bold">{alertToast.title}</p>
+              {alertToast.body && <p className="mt-0.5 opacity-90">{alertToast.body}</p>}
+            </div>
+            <button
+              type="button"
+              onClick={() => setAlertToast(null)}
+              aria-label="Dismiss notification"
+              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[11px] font-bold opacity-75 transition hover:opacity-100"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Persistent Offline Mode Banner */}
       {!isOnline && (
